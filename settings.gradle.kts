@@ -19,6 +19,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "unitconverterapp"
+rootProject.name = "Connect"
 include(":app")
  
