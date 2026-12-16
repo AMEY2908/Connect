@@ -9,6 +9,6 @@
     <color name="white">#FFFFFFFF</color>
     <color name="beige">#FFF2CC</color>
     <color name="login">#E5E0E0</color>
-    <color name="lightGreen">#19ab60</color>
-    <color name="darkGreen">#008169</color>
+    <color name="lightGreen">#2563EB</color>
+    <color name="darkGreen">#1D4ED8</color>
 </resources>

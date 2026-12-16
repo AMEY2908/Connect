@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,7 +60,7 @@ fun SettingScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { navHostController.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                     Text(
                         text = "Settings",
@@ -77,7 +78,7 @@ fun SettingScreen(
                 .fillMaxSize()
                 .padding(16.dp)
         ) {
-            Text(text = "Signed in as", color = Color.Gray)
+            Text(text = "Signed in as", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.height(4.dp))
             Text(text = phoneNumber, fontSize = 18.sp, fontWeight = FontWeight.Bold)
 
@@ -94,7 +95,7 @@ fun SettingScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colorResource(R.color.darkGreen)
+                    containerColor = MaterialTheme.colorScheme.primary
                 )
             ) {
                 Text("Sign Out")

@@ -1,58 +1,43 @@
 package com.example.whatsAppClone.ui.theme
 
-import android.os.Build
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFF00796B),
-    secondary = PurpleGrey80,
-    tertiary = Pink80
-)
-
-private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF00796B),
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
+private val ConnectBlue = Color(0xFF2563EB)
+private val LightScheme = lightColorScheme(
+    primary = ConnectBlue,
     onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+    primaryContainer = Color(0xFFDCE9FF),
+    onPrimaryContainer = Color(0xFF143A79),
+    secondary = Color(0xFF536A95),
+    surface = Color.White,
+    surfaceVariant = Color(0xFFF0F4FA),
+    background = Color(0xFFF8FAFF),
+    onBackground = Color(0xFF111827),
+    onSurface = Color(0xFF111827)
+)
+private val DarkScheme = darkColorScheme(
+    primary = Color(0xFF90B4FF),
+    onPrimary = Color(0xFF123B83),
+    primaryContainer = Color(0xFF17417A),
+    onPrimaryContainer = Color(0xFFDAE7FF),
+    secondary = Color(0xFFB7C8E8),
+    background = Color(0xFF101827),
+    surface = Color(0xFF172236),
+    surfaceVariant = Color(0xFF253449)
 )
 
 @Composable
 fun WhatsAppTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    // Keep a stable Connect colour identity instead of device-dependent dynamic colours.
+    MaterialTheme(colorScheme = if (darkTheme) DarkScheme else LightScheme,
+        typography = Typography, content = content)
 }
