@@ -61,7 +61,7 @@ fun SplashScreen(navHostController: NavHostController) {
                 .align(Alignment.Center)
         )
         Column(modifier = Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(text = "From", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(text = "Welcome to", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Row() {
                 Icon(
                     painter = painterResource(R.drawable.meta),
@@ -69,7 +69,7 @@ fun SplashScreen(navHostController: NavHostController) {
                     modifier = Modifier.size(24.dp),
                     tint = colorResource(id=R.color.lightGreen)
                 )
-                Text(text="Meta", fontSize =18.sp, fontWeight = FontWeight.Bold)
+                Text(text="Connect", fontSize =18.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

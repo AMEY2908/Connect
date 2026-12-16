@@ -33,6 +33,9 @@ class BaseViewModel @Inject constructor(private val repository: ChatRepository):
     fun sendMessage(senderPhoneNumber: String, receiverPhoneNumber: String, messageText: String, onResult: (String?) -> Unit = {}) = repository.sendMessage(senderPhoneNumber, receiverPhoneNumber, messageText, onResult)
     fun observeMessages(me: String, peer: String, onMessages: (List<Message>) -> Unit, onError: (String) -> Unit) = repository.observeMessages(me, peer, onMessages, onError)
     fun setTyping(me: String, peer: String, typing: Boolean) = repository.setTyping(me, peer, typing)
-    fun observeTyping(me: String, peer: String, callback: (Boolean) -> Unit) = repository.observeTyping(me, peer, callback)
+    fun observeTyping(me: String, peer: String, callback: (Long?) -> Unit) = repository.observeTyping(me, peer, callback)
+    fun observePeer(peer: String, callback: (ChatList?) -> Unit) = repository.observePeer(peer, callback)
+    fun observePresence(peer: String, callback: (com.example.whatsAppClone.data.PeerPresence?) -> Unit) = repository.observePresence(peer, callback)
+    fun observeServerOffset(callback: (Long) -> Unit) = repository.observeServerOffset(callback)
     fun base64ToBitmap(value: String): Bitmap? = runCatching { val bytes = Base64.decode(value, Base64.DEFAULT); BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
 }

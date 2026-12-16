@@ -167,7 +167,9 @@ class PhoneAuthViewModel @Inject constructor(
         _authState.value = AuthState.Ideal
     }
     fun signOut(activity: Activity){
+        com.example.whatsAppClone.data.PresenceManager.stop()
         firebaseAuth.signOut()
+        com.example.whatsAppClone.data.PresenceManager.start()
         val sharedPreferences = activity.getSharedPreferences(
             "app_prefs",
             Activity.MODE_PRIVATE)

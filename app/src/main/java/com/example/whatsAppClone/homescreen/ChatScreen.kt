@@ -1,5 +1,11 @@
 package com.example.whatsAppClone.homescreen
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,6 +30,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.whatsAppClone.data.PeerPresence
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -81,23 +91,43 @@ fun ChatScreen(
         onDispose { unsubscribe() }
     }
 
+    var peer by remember(receiverPhoneNumber) { mutableStateOf<ChatList?>(null) }
+    var typingAt by remember(receiverPhoneNumber) { mutableStateOf<Long?>(null) }
     var peerTyping by remember(receiverPhoneNumber) { mutableStateOf(false) }
+    var presence by remember(receiverPhoneNumber) { mutableStateOf<PeerPresence?>(null) }
+    var offset by remember { mutableStateOf(0L) }
+    val owner = LocalLifecycleOwner.current
+    var foreground by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            foreground = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            if (!foreground) baseViewModel.setTyping(currentUserPhoneNumber, receiverPhoneNumber, false)
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
     DisposableEffect(currentUserPhoneNumber, receiverPhoneNumber) {
-        val stop = baseViewModel.observeTyping(currentUserPhoneNumber, receiverPhoneNumber) { peerTyping = it }
+        val stop = baseViewModel.observeTyping(currentUserPhoneNumber, receiverPhoneNumber) { typingAt = it }
+        val stopPeer = baseViewModel.observePeer(receiverPhoneNumber) { peer = it }
+        val stopPresence = baseViewModel.observePresence(receiverPhoneNumber) { presence = it }
+        val stopOffset = baseViewModel.observeServerOffset { offset = it }
         onDispose {
-            stop()
+            stop(); stopPeer(); stopPresence(); stopOffset()
             baseViewModel.setTyping(currentUserPhoneNumber, receiverPhoneNumber, false)
         }
     }
-    LaunchedEffect(messageText, currentUserPhoneNumber, receiverPhoneNumber) {
-        baseViewModel.setTyping(currentUserPhoneNumber, receiverPhoneNumber, messageText.isNotBlank())
-        if (messageText.isNotBlank()) {
+    LaunchedEffect(messageText, foreground, currentUserPhoneNumber, receiverPhoneNumber) {
+        val typing = foreground && messageText.isNotBlank()
+        baseViewModel.setTyping(currentUserPhoneNumber, receiverPhoneNumber, typing)
+        if (typing) {
             delay(2000)
             baseViewModel.setTyping(currentUserPhoneNumber, receiverPhoneNumber, false)
         }
     }
-    LaunchedEffect(peerTyping) {
-        if (peerTyping) { delay(5000); peerTyping = false }
+    LaunchedEffect(typingAt, offset) {
+        val remaining = typingAt?.let { 5000L - (System.currentTimeMillis() + offset - it) } ?: 0L
+        peerTyping = remaining in 1..5000
+        if (peerTyping) { delay(remaining); peerTyping = false }
     }
 
     LaunchedEffect(messages.value.size) {
@@ -119,9 +149,30 @@ fun ChatScreen(
                     IconButton(onClick = { navHostController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                     }
-                    Column {
-                        Text("Conversation", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        if (peerTyping) Text("typing…", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                    val image = peer?.profileImage
+                    val bitmap = remember(image) { image?.let { baseViewModel.base64ToBitmap(it) } }
+                    if (bitmap != null) {
+                        Image(bitmap.asImageBitmap(), contentDescription = "Profile photo",
+                            modifier = Modifier.size(42.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                    } else {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(42.dp)) {
+                            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                Text(peer?.name?.trim()?.take(1)?.uppercase() ?: "?", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(peer?.name?.takeIf { it.isNotBlank() } ?: "Contact", fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        val status = when {
+                            peerTyping -> "typing…"
+                            presence?.online == true -> "online"
+                            presence?.lastSeen != null -> "last seen " + SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(presence!!.lastSeen!!))
+                            presence != null -> "offline"
+                            else -> "Status unavailable"
+                        }
+                        if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                     }
                 }
                 HorizontalDivider()
@@ -181,15 +232,19 @@ fun ChatScreen(
                     placeholder = { Text("Message") },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
                     colors = TextFieldDefaults.colors(
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedContainerColor = Color.Transparent
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent
                     )
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 IconButton(enabled = !sending && messageText.isNotBlank(), onClick = {
                     if (messageText.isNotBlank() && currentUserPhoneNumber.isNotBlank()) {
                         sending = true
+                        baseViewModel.setTyping(currentUserPhoneNumber, receiverPhoneNumber, false)
                         val draft = messageText
                         baseViewModel.sendMessage(
                             senderPhoneNumber = currentUserPhoneNumber,

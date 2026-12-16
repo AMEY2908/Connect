@@ -42,6 +42,17 @@
           ".validate": "newData.isNumber() && newData.val() <= now"
         }
       }
+    },
+    "presence": {
+      "$uid": {
+        "sessions": {
+          ".read": "auth != null",
+          "$session": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.val() === true || (newData.isNumber() && newData.val() <= now)"
+          }
+        }
+      }
     }
   }
 }

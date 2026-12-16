@@ -45,12 +45,44 @@ class ChatRepository @Inject constructor() {
         val ref = db.getReference("typingUid").child(me).child(peer)
         if (typing) { ref.onDisconnect().removeValue(); ref.setValue(ServerValue.TIMESTAMP) } else ref.removeValue()
     }
-    fun observeTyping(me: String, peer: String, result: (Boolean) -> Unit): () -> Unit {
+    fun observeTyping(me: String, peer: String, result: (Long?) -> Unit): () -> Unit {
         if (me.isBlank() || peer.isBlank() || auth.currentUser?.uid != me) return {}
         val ref = db.getReference("typingUid").child(peer).child(me)
         val listener = object: ValueEventListener {
-            override fun onDataChange(s: DataSnapshot) { result(s.exists()) }
-            override fun onCancelled(e: DatabaseError) { result(false) }
+            override fun onDataChange(s: DataSnapshot) { result(s.getValue(Long::class.java)) }
+            override fun onCancelled(e: DatabaseError) { result(null) }
+        }
+        ref.addValueEventListener(listener)
+        return { ref.removeEventListener(listener) }
+    }
+    fun observePeer(peer: String, result: (ChatList?) -> Unit): () -> Unit {
+        if (peer.isBlank() || auth.currentUser == null) return {}
+        val ref = db.getReference("users").child(peer)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(s: DataSnapshot) { result(s.getValue(ChatList::class.java)) }
+            override fun onCancelled(e: DatabaseError) { result(null) }
+        }
+        ref.addValueEventListener(listener)
+        return { ref.removeEventListener(listener) }
+    }
+    fun observePresence(peer: String, result: (PeerPresence?) -> Unit): () -> Unit {
+        if (peer.isBlank()) return {}
+        val ref = db.getReference("presence").child(peer).child("sessions")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(s: DataSnapshot) {
+                result(PeerPresence(s.children.any { it.value == true },
+                    s.children.mapNotNull { (it.value as? Number)?.toLong() }.maxOrNull()))
+            }
+            override fun onCancelled(e: DatabaseError) { result(null) }
+        }
+        ref.addValueEventListener(listener)
+        return { ref.removeEventListener(listener) }
+    }
+    fun observeServerOffset(result: (Long) -> Unit): () -> Unit {
+        val ref = db.getReference(".info/serverTimeOffset")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(s: DataSnapshot) { result(s.getValue(Long::class.java) ?: 0L) }
+            override fun onCancelled(e: DatabaseError) = Unit
         }
         ref.addValueEventListener(listener)
         return { ref.removeEventListener(listener) }
