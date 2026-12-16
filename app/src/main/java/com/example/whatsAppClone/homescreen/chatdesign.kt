@@ -53,7 +53,7 @@ fun ChatDesign(
             painter = if (bitmap != null) {
                 rememberAsyncImagePainter(bitmap)
             } else {
-                painterResource(R.drawable.whatsapplogo)
+                painterResource(R.drawable.connect_logo)
             },
             contentDescription = null,
             modifier = Modifier

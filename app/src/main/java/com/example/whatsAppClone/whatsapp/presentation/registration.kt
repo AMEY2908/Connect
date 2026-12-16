@@ -100,7 +100,7 @@ fun RegistrationScreen(
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
-            text = "WhatsApp will need to verify your phone number",
+            text = "Connect will need to verify your phone number",
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
             maxLines = 1,
