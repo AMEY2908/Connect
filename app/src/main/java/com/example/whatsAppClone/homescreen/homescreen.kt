@@ -1,6 +1,25 @@
 package com.example.whatsAppClone.homescreen
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import com.example.whatsAppClone.ui.theme.LocalDisplay
+import com.example.whatsAppClone.viewmodels.displayText
+import com.example.whatsAppClone.data.MessageStore
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.platform.LocalFocusManager
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,7 +35,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -31,16 +49,25 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val homeTitles = listOf("Connect", "Unread", "Starred", "People")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseViewModel) {
     val state by homeBaseViewModel.directory.collectAsState()
     var search by rememberSaveable { mutableStateOf("") }
-    var onlyUnread by rememberSaveable { mutableStateOf(false) }
     var previews by remember { mutableStateOf<List<ConversationPreview>>(emptyList()) }
     val me = homeBaseViewModel.currentUid()
-    var tab by rememberSaveable { mutableStateOf(0) }
+    val pager = rememberPagerState(pageCount = { homeTitles.size })
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val tab = pager.currentPage
     val chatListState = rememberLazyListState()
+
+    // Keep the search query, but dismiss its keyboard when leaving Chats.
+    LaunchedEffect(tab) {
+        if (tab != 0) focus.clearFocus()
+    }
 
     DisposableEffect(homeBaseViewModel) {
         homeBaseViewModel.startDirectory()
@@ -56,16 +83,47 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
             onDispose { stop() }
         }
     }
-    var showNewChat by remember { mutableStateOf(false) }
-    val viewRows = previews.filter {
-        (it.user.name.orEmpty().contains(search, ignoreCase = true) || it.user.phoneNumber.orEmpty().contains(search)) &&
-            (!onlyUnread || it.unreadCount > 0)
+    var showNewChat by rememberSaveable { mutableStateOf(false) }
+    val contacts = remember(state.users) { state.users.associateBy { it.userId } }
+    val currentRows = remember(previews, contacts) {
+        previews.map { row -> contacts[row.user.userId]?.let { row.copy(user = it) } ?: row }
+    }
+    val viewRows = remember(currentRows, search) {
+        currentRows.filter { it.user.matchesSearch(search.trim()) }
+    }
+    fun openChat(uid: String) {
+        focus.clearFocus()
+        showNewChat = false
+        navHostController.navigate(Routes.ChatScreen.createRoutes(uid))
+    }
+
+    if (showNewChat) {
+        BackHandler { showNewChat = false }
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("New chat") },
+                    navigationIcon = {
+                        IconButton(onClick = { showNewChat = false }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to chats")
+                        }
+                    }
+                )
+            }
+        ) { padding ->
+            Box(Modifier.padding(padding).fillMaxSize()) {
+                ContactDirectory(state.users, homeBaseViewModel, ::openChat)
+            }
+        }
+        return
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(listOf("Connect", "Updates", "Groups", "Calls")[tab], style = MaterialTheme.typography.headlineSmall) },
+                title = { Text(homeTitles[tab], style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 actions = {
                     IconButton(onClick = { navHostController.navigate(Routes.UserProfileScreen) }) {
                         Icon(Icons.Default.Person, contentDescription = "Profile")
@@ -77,72 +135,164 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
             )
         },
         bottomBar = {
-            BottomNavigation(selectedItem = tab) { tab = it }
-        },
-        floatingActionButton = {
-            if (tab == 0) FloatingActionButton(onClick = { showNewChat = true }, containerColor = MaterialTheme.colorScheme.primary) {
-                Icon(Icons.Default.AddComment, "New chat", tint = MaterialTheme.colorScheme.onPrimary)
+            BottomNavigation(selectedItem = tab) { destination ->
+                if (destination != pager.currentPage || pager.isScrollInProgress) {
+                    scope.launch { pager.animateScrollToPage(destination) }
+                }
             }
         }
     ) { padding ->
-        if (tab != 0) {
-            ConnectTabEmpty(tab, Modifier.padding(padding))
-        } else Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp)) {
-            Text("Chats", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(search, { search = it }, placeholder = { Text("Search people or chats") },
-                singleLine = true, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(10.dp))
-            FilterChip(selected = onlyUnread, onClick = { onlyUnread = !onlyUnread }, label = { Text("Unread") })
-            when {
-                state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                state.error != null -> Column(Modifier.padding(16.dp)) {
-                    Text("Unable to load chats: ${state.error}")
-                    Button(onClick = { homeBaseViewModel.refresh() }) { Text("Retry") }
-                }
-                state.users.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No other users yet. Register another account to chat.")
-                }
-                viewRows.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (onlyUnread) "No unread chats" else "No matching chats")
-                }
-                else -> LazyColumn(state = chatListState, contentPadding = PaddingValues(bottom = 96.dp)) {
-                    items(viewRows, key = { it.user.userId.orEmpty() }) { row ->
-                        ConversationRow(row, homeBaseViewModel) {
-                            row.user.userId?.let { navHostController.navigate(Routes.ChatScreen.createRoutes(it)) }
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.padding(padding).fillMaxSize()
+        ) { page ->
+            if (page == 3) {
+                ContactDirectory(state.users, homeBaseViewModel, ::openChat)
+                return@HorizontalPager
+            }
+            if (page != 0) {
+                LibraryPage(page, me, currentRows, homeBaseViewModel, ::openChat)
+                return@HorizontalPager
+            }
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    SearchField(search, "Search people or chats") { search = it }
+                    when {
+                        state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        state.error != null -> Column(Modifier.padding(16.dp)) {
+                            Text("Unable to load chats: ${state.error}")
+                            Button(onClick = { homeBaseViewModel.refresh() }) { Text("Retry") }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                        state.users.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No other users yet. Register another account to chat.")
+                        }
+                        viewRows.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(if (search.isBlank()) "Loading chats…" else "No matching chats")
+                        }
+                        else -> LazyColumn(state = chatListState, contentPadding = PaddingValues(bottom = 96.dp)) {
+                            items(viewRows, key = { it.user.userId.orEmpty() }) { row ->
+                                ConversationRow(row, homeBaseViewModel) {
+                                    row.user.userId?.let(::openChat)
+                                }
+                                HorizontalDivider(Modifier.padding(start = 64.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                            }
+                        }
+                    }
+                }
+                FloatingActionButton(
+                    onClick = { focus.clearFocus(); showNewChat = true },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                    containerColor = MaterialTheme.colorScheme.primary
+                ) {
+                    Icon(Icons.Default.AddComment, "New chat", tint = MaterialTheme.colorScheme.onPrimary)
+                }
+            }
+        }
+    }
+}
+
+private fun ChatList.matchesSearch(query: String): Boolean {
+    if (query.isBlank() || name.orEmpty().contains(query, ignoreCase = true)) return true
+    val digits = query.filter { it.isDigit() }
+    return digits.isNotEmpty() && query.none { it.isLetter() } &&
+        phoneNumber.orEmpty().filter { it.isDigit() }.contains(digits)
+}
+
+@Composable
+private fun SearchField(value: String, hint: String, onChange: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    TextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        shape = RoundedCornerShape(28.dp),
+        leadingIcon = { Icon(Icons.Default.Search, null) },
+        placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        trailingIcon = if (value.isEmpty()) null else {
+            { IconButton(onClick = { onChange("") }) { Icon(Icons.Default.Close, "Clear search") } }
+        },
+        colors = TextFieldDefaults.colors(
+            unfocusedContainerColor = colors.surfaceVariant,
+            focusedContainerColor = colors.surfaceVariant,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent
+        )
+    )
+}
+
+@Composable
+private fun ContactDirectory(users: List<ChatList>, vm: BaseViewModel, open: (String) -> Unit) {
+    val directory by vm.directory.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    val matches = remember(users, query) {
+        users.filter { !it.userId.isNullOrBlank() && it.matchesSearch(query.trim()) }
+            .sortedBy { it.name.orEmpty().lowercase() }
+    }
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
+        SearchField(query, "Search name or number") { query = it }
+        when {
+            directory.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            directory.error != null -> {
+                Text("Could not load contacts", Modifier.padding(vertical = 12.dp))
+                TextButton(onClick = { vm.refresh() }) { Text("Retry") }
+            }
+            matches.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(if (query.isBlank()) "No other people on Connect yet." else "No matching contacts")
+            }
+            else -> {
+                Text(if (query.isBlank()) "People on Connect" else "Search results",
+                    Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary)
+                LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+                    items(matches, key = { it.userId.orEmpty() }) { user ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            onClick = { user.userId?.let(open) }
+                        ) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                ProfileAvatar(user, vm)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(user.name.orEmpty().ifBlank { "Contact" },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(user.status.orEmpty().ifBlank { "Start a conversation" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(Icons.Default.AddComment, null, Modifier.padding(start = 8.dp).size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
                     }
                 }
             }
         }
     }
-    if (showNewChat) {
-        var contactSearch by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showNewChat = false },
-            title = { Text("New chat") },
-            text = {
-                Column {
-                    OutlinedTextField(contactSearch, { contactSearch = it },
-                        placeholder = { Text("Find contact") }, singleLine = true)
-                    Spacer(Modifier.height(10.dp))
-                    LazyColumn(Modifier.heightIn(max = 350.dp)) {
-                        items(state.users.filter { it.name.orEmpty().contains(contactSearch, true) ||
-                            it.phoneNumber.orEmpty().contains(contactSearch) },
-                            key = { it.userId.orEmpty() }) { user ->
-                            TextButton(onClick = {
-                                showNewChat = false
-                                user.userId?.let { navHostController.navigate(Routes.ChatScreen.createRoutes(it)) }
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Text(user.name?.takeIf { it.isNotBlank() } ?: "Contact")
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showNewChat = false }) { Text("Close") } }
-        )
+}
+
+@Composable
+private fun ProfileAvatar(user: ChatList, vm: BaseViewModel) {
+    val photo = user.profileImage
+    key(photo) {
+        val bitmap by produceState<android.graphics.Bitmap?>(null, photo) {
+            if (!photo.isNullOrEmpty()) value = withContext(Dispatchers.Default) { vm.base64ToBitmap(photo) }
+        }
+        val image = bitmap
+        if (image != null) {
+            Image(image.asImageBitmap(), null, Modifier.size(52.dp).clip(CircleShape),
+                contentScale = ContentScale.Crop)
+        } else Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.size(52.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(user.name.orEmpty().trim().take(1).uppercase().ifBlank { "?" },
+                    color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleLarge)
+            }
+        }
     }
 }
 
@@ -151,23 +301,19 @@ private fun ConversationRow(item: ConversationPreview, vm: BaseViewModel, onClic
     val user = item.user
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        val bitmap = remember(user.profileImage) { user.profileImage?.let { vm.base64ToBitmap(it) } }
-        if (bitmap != null) {
-            Image(bitmap = bitmap.asImageBitmap(), contentDescription = "${user.name} profile",
-                modifier = Modifier.size(54.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-        } else Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(54.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(user.name.orEmpty().take(1).uppercase().ifBlank { "?" },
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    style = MaterialTheme.typography.titleLarge)
-            }
-        }
+        ProfileAvatar(user, vm)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(user.name?.takeIf { it.isNotBlank() } ?: "Contact", style = MaterialTheme.typography.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(item.lastMessage?.message ?: "Start a conversation", style = MaterialTheme.typography.bodySmall,
+            val message = item.lastMessage
+            val preview = when {
+                message == null -> "Start a conversation"
+                !LocalDisplay.current.previews -> "Message preview hidden"
+                else -> message.displayText(vm.currentUid())
+            }
+            Text(preview, style = MaterialTheme.typography.bodyMedium,
+                fontStyle = if (message?.deleted == true) FontStyle.Italic else FontStyle.Normal,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Column(horizontalAlignment = Alignment.End) {
@@ -180,6 +326,53 @@ private fun ConversationRow(item: ConversationPreview, vm: BaseViewModel, onClic
                 Badge(containerColor = MaterialTheme.colorScheme.primary) {
                     Text(if (item.unreadCount > 99) "99+" else item.unreadCount.toString(), color = MaterialTheme.colorScheme.onPrimary)
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun LibraryPage(
+    page: Int, me: String, previews: List<ConversationPreview>, vm: BaseViewModel, open: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val rows = when (page) {
+        1 -> previews.filter { it.unreadCount > 0 }
+        2 -> {
+            val saved by remember(me) {
+                MessageStore.get(context).dao().savedMessages(me).map { entries ->
+                    entries.mapNotNull { entry ->
+                        val message = entry.decode()
+                        if (message.deleted) null else entry.peer to message
+                    }
+                }.flowOn(Dispatchers.Default)
+            }.collectAsState(initial = emptyList())
+            val contacts = previews.associateBy { it.user.userId }
+            saved.mapNotNull { (uid, message) ->
+                contacts[uid]?.copy(lastMessage = message, unreadCount = 0)
+            }
+        }
+        else -> return
+    }
+    val hint = when (page) {
+        1 -> "Conversations with unread messages"
+        else -> "Saved on this device · Tap to open the conversation"
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Text(hint, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (rows.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(when (page) {
+                    1 -> "You're all caught up."
+                    else -> "Long-press a message and tap Star to save it here."
+                })
+            }
+        } else LazyColumn {
+            items(rows, key = { row -> row.user.userId.orEmpty() + ":" + row.lastMessage?.id.orEmpty() }) { row ->
+                ConversationRow(row, vm) { row.user.userId?.let(open) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
     }

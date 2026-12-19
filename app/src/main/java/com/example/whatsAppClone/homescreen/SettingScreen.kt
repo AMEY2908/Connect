@@ -1,6 +1,11 @@
 package com.example.whatsAppClone.homescreen
 
 import android.app.Activity
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.foundation.layout.*
+import com.example.whatsAppClone.ui.theme.LocalDisplay
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -75,14 +80,38 @@ fun SettingScreen(
         Column(
             modifier = Modifier
                 .padding(padding)
-                .fillMaxSize()
+                .fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
             Text(text = "Signed in as", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.height(4.dp))
             Text(text = phoneNumber, fontSize = 18.sp, fontWeight = FontWeight.Bold)
 
-            Spacer(modifier = Modifier.height(32.dp))
+            TextButton(onClick = { navHostController.navigate(Routes.UserProfileScreen) }) {
+                Text("Edit profile")
+            }
+            HorizontalDivider()
+            val display = LocalDisplay.current
+            Spacer(Modifier.height(20.dp))
+            Text("Appearance", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("System", "Light", "Dark").forEach { mode ->
+                    FilterChip(selected = display.mode == mode, onClick = { display.choose(mode) },
+                        label = { Text(mode) })
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Message previews", style = MaterialTheme.typography.titleMedium)
+                    Text("Show message text in Chats, Unread and Starred on this device.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = display.previews, onCheckedChange = display::showPreviews)
+            }
+            Spacer(Modifier.height(24.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(24.dp))
 
             Button(
                 onClick = {

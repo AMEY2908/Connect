@@ -47,14 +47,15 @@ class BaseViewModel @Inject constructor(private val repository: ChatRepository) 
         repository.observePreviews(me, users, callback, onError)
     fun markDelivered(me: String, peer: String, messages: List<Message>) = repository.markDelivered(me, peer, messages)
     fun markRead(me: String, peer: String, messages: List<Message>) = repository.markRead(me, peer, messages)
-    fun sendMessage(senderPhoneNumber: String, receiverPhoneNumber: String, messageText: String, onResult: (String?) -> Unit = {}) =
-        repository.sendMessage(senderPhoneNumber, receiverPhoneNumber, messageText, onResult)
-    fun observeMessages(me: String, peer: String, onMessages: (List<Message>) -> Unit, onError: (String) -> Unit) =
-        repository.observeMessages(me, peer, onMessages, onError)
+    fun act(me:String,peer:String,kind:String,items:List<Message>,value:String,reply:String,done:(String?)->Unit) =
+        repository.applyAction(me,peer,kind,items,value,reply,done)
+    fun observeMessages(me:String,peer:String,size:Int,stars:Boolean,onPage:(Boolean)->Unit,onMessages:(List<Message>)->Unit,onError:(String)->Unit) =
+        repository.observeMessages(me,peer,onMessages,onError,size,stars,onPage)
     fun setTyping(me: String, peer: String, typing: Boolean) = repository.setTyping(me, peer, typing)
     fun observeTyping(me: String, peer: String, callback: (Long?) -> Unit) = repository.observeTyping(me, peer, callback)
     fun observePeer(peer: String, callback: (ChatList?) -> Unit) = repository.observePeer(peer, callback)
     fun observePresence(peer: String, callback: (PeerPresence?) -> Unit) = repository.observePresence(peer, callback)
+    fun observeConnection(callback:(Boolean)->Unit) = repository.observeConnection(callback)
     fun observeServerOffset(callback: (Long) -> Unit) = repository.observeServerOffset(callback)
     fun base64ToBitmap(value: String): Bitmap? = runCatching {
         val bytes = Base64.decode(value, Base64.DEFAULT)
