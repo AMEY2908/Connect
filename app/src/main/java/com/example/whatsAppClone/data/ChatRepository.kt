@@ -6,53 +6,93 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.*
 import javax.inject.Inject
 
-class ChatRepository @Inject constructor() {
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+
+class ChatRepository @Inject constructor(@ApplicationContext private val context: Context) {
+    private val dao=MessageStore.get(context).dao()
+    private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private val db = FirebaseDatabase.getInstance()
     private val auth = FirebaseAuth.getInstance()
 
     fun observeUsers(me: String, result: (List<ChatList>) -> Unit, error: (String) -> Unit): () -> Unit {
         val ref = db.getReference("users")
+        var live=false
+        val initial=scope.launch {
+            val saved=dao.contacts(me)
+            if(!live && saved.isNotEmpty() && auth.currentUser?.uid==me)
+                result(saved.map { ChatList(name=it.name,userId=it.peer) })
+        }
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                result(snapshot.children.filter { it.key != me }.mapNotNull { child ->
+                live=true
+                val contacts=snapshot.children.filter { it.key != me }.mapNotNull { child ->
                     child.getValue(ChatList::class.java)?.copy(userId = child.key)
-                }.sortedBy { it.name.orEmpty().lowercase() })
+                }.sortedBy { it.name.orEmpty().lowercase() }
+                result(contacts)
+                scope.launch { dao.contacts(contacts.map { Contact(me,it.userId!!,it.name.orEmpty()) }) }
             }
             override fun onCancelled(e: DatabaseError) { error(e.message) }
         }
         ref.addValueEventListener(listener)
-        return { ref.removeEventListener(listener) }
+        return { initial.cancel(); ref.removeEventListener(listener) }
     }
 
-    private fun thread(me: String, peer: String): DatabaseReference {
-        val ids = listOf(me, peer).sorted()
-        return db.getReference("threads").child(ids[0]).child(ids[1])
-    }
+    private fun thread(me:String,peer:String)=threadRef(me,peer)
 
-    fun sendMessage(me: String, peer: String, text: String, result: (String?) -> Unit) {
-        if (auth.currentUser?.uid != me || peer.isBlank() || peer == me || text.isBlank() || text.length > 4000) {
-            result("Invalid message or account"); return
+    fun applyAction(me:String,peer:String,kind:String,items:List<Message>,value:String,
+                    reply:String,done:(String?)->Unit) {
+        scope.launch {
+            try {
+                require(me.isNotBlank() && me==auth.currentUser?.uid && peer.isNotBlank() && peer!=me)
+                if(kind=="send" || kind=="edit") require(value.isNotBlank() && value.length<=4000)
+                if(kind=="edit" || kind=="delete") require(items.all { it.senderUid==me && !it.deleted })
+                when(kind) {
+                    "star","unstar","hide" -> dao.flags(items.map {
+                        Flag(me,peer,it.id,kind=="hide",kind=="star")
+                    })
+                    "retry" -> dao.retry(me,peer,items.single().id)
+                    "discard" -> dao.discard(me,peer,items.single().id)
+                    "send" -> dao.enqueue(listOf(Pending(me,peer,thread(me,peer).push().key!!,kind,value.trim(),reply)))
+                    "edit","delete","react" -> dao.enqueue(items.map { Pending(me,peer,it.id,kind,value.trim()) })
+                    else -> error("Invalid action")
+                }
+                if(kind in listOf("send","retry","edit","delete","react")) scheduleSync(context,me)
+                done(null)
+            } catch(e:Exception) { done(e.localizedMessage ?: "Could not save change") }
         }
-        thread(me, peer).push().setValue(mapOf(
-            "senderUid" to me, "message" to text.trim(), "timeStamp" to ServerValue.TIMESTAMP
-        )).addOnCompleteListener { result(if (it.isSuccessful) null else it.exception?.localizedMessage ?: "Send failed") }
     }
 
-    fun observeMessages(me: String, peer: String, result: (List<Message>) -> Unit, error: (String) -> Unit): () -> Unit {
-        if (me.isBlank() || peer.isBlank() || me == peer || auth.currentUser?.uid != me) {
+    fun observeMessages(me:String,peer:String,result:(List<Message>)->Unit,error:(String)->Unit,
+                        size:Int=100,stars:Boolean=false,onPage:(Boolean)->Unit={}):()->Unit {
+        if(me.isBlank() || peer.isBlank() || me==peer || auth.currentUser?.uid!=me) {
             error("Invalid account or conversation"); return {}
         }
-        val query = thread(me, peer).orderByChild("timeStamp").limitToLast(100)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                result(snapshot.children.mapNotNull {
-                    it.getValue(Message::class.java)?.copy(id = it.key.orEmpty())
-                })
+        val job=scope.launch {
+            combine(dao.recent(me,peer,if(stars) -1 else size),dao.flags(me,peer),dao.pending(me,peer)) {
+                rows,flags,jobs -> mergeMessages(rows.map { it.decode() },flags,jobs)
+            }.flowOn(Dispatchers.Default).distinctUntilChanged().collect { if(auth.currentUser?.uid==me) result(it) }
+        }
+        var previous:Job?=null
+        val query=thread(me,peer).orderByChild("timeStamp").limitToLast(size)
+        val listener=object:ValueEventListener {
+            override fun onDataChange(snapshot:DataSnapshot) {
+                onPage(snapshot.childrenCount>=size.toLong())
+                val prior=previous
+                previous=scope.launch(Dispatchers.Default) {
+                    prior?.join()
+                    val rows=snapshot.children.mapNotNull { child ->
+                        child.getValue(Message::class.java)?.copy(id=child.key!!)?.cache(me,peer)
+                    }
+                    dao.save(rows)
+                }
             }
-            override fun onCancelled(e: DatabaseError) { error(e.message) }
+            override fun onCancelled(e:DatabaseError) { error(e.message) }
         }
         query.addValueEventListener(listener)
-        return { query.removeEventListener(listener) }
+        return { job.cancel(); query.removeEventListener(listener) }
     }
 
     // Every preview reflects real messages; no fabricated demo conversations.
@@ -73,7 +113,7 @@ class ChatRepository @Inject constructor() {
                 ConversationPreview(
                     user = user,
                     lastMessage = messages.lastOrNull(),
-                    unreadCount = messages.count { it.senderUid != me && it.readAt == 0L }
+                    unreadCount = messages.count { !it.deleted && it.senderUid != me && it.readAt == 0L }
                 )
             }.sortedWith(compareByDescending<ConversationPreview> { it.lastMessage?.timeStamp ?: 0L }
                 .thenBy { it.user.name.orEmpty().lowercase() }))
@@ -149,6 +189,16 @@ class ChatRepository @Inject constructor() {
                 ))
             }
             override fun onCancelled(e: DatabaseError) { result(null) }
+        }
+        ref.addValueEventListener(listener)
+        return { ref.removeEventListener(listener) }
+    }
+
+    fun observeConnection(result:(Boolean)->Unit):()->Unit {
+        val ref=db.getReference(".info/connected")
+        val listener=object:ValueEventListener {
+            override fun onDataChange(snapshot:DataSnapshot) { result(snapshot.value==true) }
+            override fun onCancelled(error:DatabaseError) { result(false) }
         }
         ref.addValueEventListener(listener)
         return { ref.removeEventListener(listener) }
