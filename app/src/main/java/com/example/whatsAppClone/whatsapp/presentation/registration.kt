@@ -94,7 +94,7 @@ fun RegistrationScreen(
         Text(
             text = "Enter Your Phone Number",
             fontSize = 20.sp,
-            color = colorResource(id = R.color.darkGreen),
+            color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(24.dp))
@@ -108,7 +108,7 @@ fun RegistrationScreen(
         )
         Text(
             text = "What's My Number?",
-            color = colorResource(id = R.color.darkGreen),
+            color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
@@ -123,13 +123,13 @@ fun RegistrationScreen(
                     text = selectedCountry,
                     modifier = Modifier.align(Alignment.Center),
                     fontSize = 16.sp,
-                    color = Color.Black
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
                 )
                 Icon(
                     imageVector = Icons.Default.ArrowDropDown,
                     contentDescription = null,
                     modifier = Modifier.align(Alignment.CenterEnd),
-                    tint = colorResource(id = R.color.darkGreen)
+                    tint = androidx.compose.material3.MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -137,7 +137,7 @@ fun RegistrationScreen(
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 16.dp),
             thickness = 2.dp,
-            color = colorResource(id = R.color.lightGreen)
+            color = androidx.compose.material3.MaterialTheme.colorScheme.primary
         )
 
         DropdownMenu(
@@ -182,7 +182,7 @@ fun RegistrationScreen(
                         colors = TextFieldDefaults.colors(
                             unfocusedContainerColor = Color.Transparent,
                             focusedContainerColor = Color.Transparent,
-                            focusedIndicatorColor = colorResource(R.color.lightGreen)
+                            focusedIndicatorColor = androidx.compose.material3.MaterialTheme.colorScheme.primary
                         )
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -216,7 +216,7 @@ fun RegistrationScreen(
                     },
                     shape = RoundedCornerShape(6.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = colorResource(R.color.darkGreen)
+                        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.primary
                     )
                 ) {
                     Text("Send OTP")
@@ -234,7 +234,7 @@ fun RegistrationScreen(
                     "Enter OTP",
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp,
-                    color = colorResource(R.color.darkGreen)
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 TextField(
@@ -267,7 +267,7 @@ fun RegistrationScreen(
                     },
                     shape = RoundedCornerShape(6.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = colorResource(R.color.darkGreen)
+                        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.primary
                     )
                 ) {
                     Text("Verify OTP")

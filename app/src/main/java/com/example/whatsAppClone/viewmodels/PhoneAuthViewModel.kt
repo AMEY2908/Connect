@@ -138,10 +138,10 @@ class PhoneAuthViewModel @Inject constructor(
         signWithCredential(credential, context)
     }
 
-    fun saveUserProfile(userID: String,name: String,status: String,profileImage:Bitmap?){
+    fun saveUserProfile(userID: String,name: String,status: String,profileImage:Bitmap?, existingPhoto:String? = null){
 //        val database= FirebaseDatabase.getInstance().reference
         isSaveSuccessful.value=false
-        val encodeImage=profileImage?.let { convertBitmaptoBase64(it)}
+        val encodeImage=profileImage?.let { convertBitmaptoBase64(it)} ?: existingPhoto
         val userProfile= PhoneAuthUser(
             userId = userID,
             name = name,
