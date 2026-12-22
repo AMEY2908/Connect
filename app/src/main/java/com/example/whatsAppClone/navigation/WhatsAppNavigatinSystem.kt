@@ -1,9 +1,9 @@
 package com.example.whatsAppClone.navigation
 
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -27,10 +27,10 @@ fun WhatsAppNavigationSystem() {
     NavHost(
         startDestination = Routes.SplashScreen,
         navController = navController,
-                enterTransition = { EnterTransition.None },
-        exitTransition = { ExitTransition.None },
-        popEnterTransition = { EnterTransition.None },
-        popExitTransition = { ExitTransition.None }
+        enterTransition = { slideInHorizontally(tween(245)) { it / 5 } + fadeIn(tween(180)) },
+        exitTransition = { fadeOut(tween(130)) },
+        popEnterTransition = { fadeIn(tween(200)) },
+        popExitTransition = { slideOutHorizontally(tween(210)) { it / 4 } + fadeOut(tween(160)) }
 
     ) {
 

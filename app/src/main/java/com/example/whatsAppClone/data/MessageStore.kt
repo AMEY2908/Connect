@@ -55,15 +55,16 @@ interface ChatDao {
     suspend fun discard(uid:String,peer:String,id:String)
 }
 
-@Database(entities=[Cached::class,Flag::class,Contact::class,Pending::class,WorkspaceItem::class],version=2,exportSchema=false)
+@Database(entities=[Cached::class,Flag::class,Contact::class,Pending::class,WorkspaceItem::class,PinnedChat::class],version=3,exportSchema=false)
 abstract class MessageStore : RoomDatabase() {
     abstract fun dao():ChatDao
     abstract fun workspace(): WorkspaceDao
+    abstract fun tools(): ConversationTools
     companion object {
         @Volatile private var instance:MessageStore? = null
         fun get(context:Context) = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext,MessageStore::class.java,"connect.db")
-                .addMigrations(WORKSPACE_MIGRATION).build().also { instance=it }
+                .addMigrations(WORKSPACE_MIGRATION, CHAT_TOOLS_MIGRATION).build().also { instance=it }
         }
     }
 }

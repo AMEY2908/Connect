@@ -76,6 +76,7 @@ class ChatRepository @Inject constructor(@ApplicationContext private val context
             }.flowOn(Dispatchers.Default).distinctUntilChanged().collect { if(auth.currentUser?.uid==me) result(it) }
         }
         var previous:Job?=null
+        var lastPage = emptyMap<String, Cached>()
         val query=thread(me,peer).orderByChild("timeStamp").limitToLast(size)
         val listener=object:ValueEventListener {
             override fun onDataChange(snapshot:DataSnapshot) {
@@ -86,7 +87,9 @@ class ChatRepository @Inject constructor(@ApplicationContext private val context
                     val rows=snapshot.children.mapNotNull { child ->
                         child.getValue(Message::class.java)?.copy(id=child.key!!)?.cache(me,peer)
                     }
-                    dao.save(rows)
+                    val changed = rows.filter { lastPage[it.id] != it }
+                    if (changed.isNotEmpty()) dao.save(changed)
+                    lastPage = rows.associateBy { it.id }
                 }
             }
             override fun onCancelled(e:DatabaseError) { error(e.message) }

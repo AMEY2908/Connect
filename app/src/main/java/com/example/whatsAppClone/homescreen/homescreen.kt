@@ -1,6 +1,12 @@
 package com.example.whatsAppClone.homescreen
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.ui.graphics.graphicsLayer
+import com.example.whatsAppClone.data.PinnedChat
+import kotlin.math.abs
 import androidx.activity.compose.LocalActivity
 import com.example.whatsAppClone.workspace.WorkspaceScreen
 import androidx.compose.foundation.clickable
@@ -96,8 +102,18 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
     val currentRows = remember(previews, contacts) {
         previews.map { row -> contacts[row.user.userId]?.let { row.copy(user = it) } ?: row }
     }
-    val viewRows = remember(currentRows, search, unread) {
-        currentRows.filter { it.user.matchesSearch(search.trim()) && (!unread || it.unreadCount > 0) }
+    val tools = MessageStore.get(LocalContext.current).tools()
+    val pins by remember(me) { tools.pins(me) }.collectAsState(initial = emptyList())
+    val pinSet = remember(pins) { pins.toSet() }
+    val previewsEnabled = LocalDisplay.current.previews
+    var failedPin by remember { mutableStateOf(false) }
+    val viewRows = remember(currentRows, search, unread, pinSet, previewsEnabled) {
+        currentRows.filter { row ->
+            val text = row.lastMessage?.takeUnless { it.deleted }?.message
+            val match = row.user.matchesSearch(search.trim()) ||
+                (previewsEnabled && text?.contains(search.trim(), ignoreCase = true) == true)
+            match && (!unread || row.unreadCount > 0)
+        }.sortedByDescending { it.user.userId in pinSet }
     }
     fun openChat(uid: String) {
         focus.clearFocus()
@@ -129,8 +145,8 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(homeTitles[tab], style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold) },
+                title = { AnimatedContent(homeTitles[tab], label = "Page title") { title -> Text(title, style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold) } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 actions = {
                     IconButton(onClick = { navHostController.navigate(Routes.UserProfileScreen) }) {
@@ -145,63 +161,82 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
         bottomBar = {
             BottomNavigation(selectedItem = tab) { destination ->
                 if (destination != pager.currentPage || pager.isScrollInProgress) {
-                    scope.launch { pager.animateScrollToPage(destination) }
+                    scope.launch { pager.animateScrollToPage(destination, animationSpec = tween(280)) }
                 }
             }
         }
     ) { padding ->
         HorizontalPager(
             state = pager,
+            beyondViewportPageCount = 1,
             modifier = Modifier.padding(padding).fillMaxSize()
         ) { page ->
-            if (page == 3) {
-                ContactDirectory(state.users, homeBaseViewModel, ::openChat)
-                return@HorizontalPager
+            val pageStyle = Modifier.fillMaxSize().graphicsLayer {
+                val offset = abs(pager.getOffsetDistanceInPages(page)).coerceAtMost(1f)
+                alpha = 1f - 0.18f * offset
+                scaleY = 1f - 0.025f * offset
             }
-            if (page == 1) {
-                key(me) { WorkspaceScreen(me, ::openChat) }
-                return@HorizontalPager
-            }
-            if (page == 2) {
-                StarredPage(me, currentRows, homeBaseViewModel, ::openChat)
-                return@HorizontalPager
-            }
-            Box(Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                    SearchField(search, "Search people or chats") { search = it }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(!unread, { unread = false }, { Text("All") })
-                        val count = currentRows.count { it.unreadCount > 0 }
-                        FilterChip(unread, { unread = true }, { Text(if (count == 0) "Unread" else "Unread · $count") })
-                    }
-                    when {
-                        state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        state.error != null -> Column(Modifier.padding(16.dp)) {
-                            Text("Unable to load chats: ${state.error}")
-                            Button(onClick = { homeBaseViewModel.refresh() }) { Text("Retry") }
+            Box(pageStyle) {
+                if (page == 3) {
+                    ContactDirectory(state.users, homeBaseViewModel, ::openChat)
+                    return@Box
+                }
+                if (page == 1) {
+                    key(me) { WorkspaceScreen(me, ::openChat) }
+                    return@Box
+                }
+                if (page == 2) {
+                    StarredPage(me, currentRows, homeBaseViewModel, ::openChat)
+                    return@Box
+                }
+                Box(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                        if (failedPin) Text("Could not update pins. Try again.", color = MaterialTheme.colorScheme.error)
+                        SearchField(search, "People or latest message") { search = it }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(!unread, { unread = false }, { Text("All") })
+                            val count = currentRows.count { it.unreadCount > 0 }
+                            FilterChip(unread, { unread = true }, { Text(if (count == 0) "Unread" else "Unread · $count") })
                         }
-                        state.users.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No other users yet. Register another account to chat.")
-                        }
-                        viewRows.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(when { search.isNotBlank() -> "No matching chats"; unread -> "No unread chats"; else -> "Loading chats…" })
-                        }
-                        else -> LazyColumn(state = chatListState, contentPadding = PaddingValues(bottom = 96.dp)) {
-                            items(viewRows, key = { it.user.userId.orEmpty() }) { row ->
-                                ConversationRow(row, homeBaseViewModel) {
-                                    row.user.userId?.let(::openChat)
+                        when {
+                            state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                            state.error != null -> Column(Modifier.padding(16.dp)) {
+                                Text("Unable to load chats: ${state.error}")
+                                Button(onClick = { homeBaseViewModel.refresh() }) { Text("Retry") }
+                            }
+                            state.users.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("No other users yet. Register another account to chat.")
+                            }
+                            viewRows.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(when { search.isNotBlank() -> "No matching chats"; unread -> "No unread chats"; else -> "Loading chats…" })
+                            }
+                            else -> LazyColumn(state = chatListState, contentPadding = PaddingValues(bottom = 96.dp)) {
+                                items(viewRows, key = { it.user.userId.orEmpty() }) { row ->
+                                    val uid = row.user.userId.orEmpty()
+                                    val pinned = uid in pinSet
+                                    ConversationRow(row, homeBaseViewModel, pinned, togglePin = {
+                                        scope.launch {
+                                            val chat = PinnedChat(me, uid)
+                                            try {
+                                                if (pinned) tools.unpin(chat) else tools.pin(chat)
+                                                failedPin = false
+                                            } catch (e: android.database.SQLException) { failedPin = true }
+                                        }
+                                    }) {
+                                        row.user.userId?.let(::openChat)
+                                    }
+                                    HorizontalDivider(Modifier.padding(start = 64.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                                 }
-                                HorizontalDivider(Modifier.padding(start = 64.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                             }
                         }
                     }
-                }
-                FloatingActionButton(
-                    onClick = { focus.clearFocus(); showNewChat = true },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                    containerColor = MaterialTheme.colorScheme.primary
-                ) {
-                    Icon(Icons.Default.AddComment, "New chat", tint = MaterialTheme.colorScheme.onPrimary)
+                    FloatingActionButton(
+                        onClick = { focus.clearFocus(); showNewChat = true },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                        containerColor = MaterialTheme.colorScheme.primary
+                    ) {
+                        Icon(Icons.Default.AddComment, "New chat", tint = MaterialTheme.colorScheme.onPrimary)
+                    }
                 }
             }
         }
@@ -314,7 +349,7 @@ private fun ProfileAvatar(user: ChatList, vm: BaseViewModel) {
 }
 
 @Composable
-private fun ConversationRow(item: ConversationPreview, vm: BaseViewModel, onClick: () -> Unit) {
+private fun ConversationRow(item: ConversationPreview, vm: BaseViewModel, pinned: Boolean = false, togglePin: (() -> Unit)? = null, onClick: () -> Unit) {
     val user = item.user
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -332,6 +367,11 @@ private fun ConversationRow(item: ConversationPreview, vm: BaseViewModel, onClic
             Text(preview, style = MaterialTheme.typography.bodyMedium,
                 fontStyle = if (message?.deleted == true) FontStyle.Italic else FontStyle.Normal,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (togglePin != null) IconToggleButton(checked = pinned, onCheckedChange = { togglePin() }) {
+            Icon(Icons.Default.PushPin, if (pinned) "Unpin chat" else "Pin chat",
+                tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                modifier = Modifier.size(19.dp))
         }
         Column(horizontalAlignment = Alignment.End) {
             item.lastMessage?.timeStamp?.takeIf { it > 0L }?.let {

@@ -1,6 +1,14 @@
 package com.example.whatsAppClone.homescreen
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
+import com.example.whatsAppClone.assist.AssistSheet
+import com.example.whatsAppClone.assist.MessageSearch
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.whatsAppClone.workspace.*
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -8,7 +16,6 @@ import com.example.whatsAppClone.viewmodels.displayText
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -40,7 +47,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -67,7 +74,21 @@ fun ChatScreen(
 ) {
     // receiverPhoneNumber is a Firebase UID in the existing route, not a phone number.
     val me = Firebase.auth.currentUser?.uid.orEmpty()
-    var messageText by rememberSaveable(me, receiverPhoneNumber) { mutableStateOf("") }
+    val drafts = LocalContext.current.getSharedPreferences("chat_drafts", android.content.Context.MODE_PRIVATE)
+    val draftKey = "${me.length}:$me:$receiverPhoneNumber"
+    fun persistDraft(text: String) {
+        if (me.isEmpty()) return
+        if (text.isEmpty()) drafts.edit().remove(draftKey).apply()
+        else drafts.edit().putString(draftKey, text).apply()
+    }
+    var messageText by rememberSaveable(me, receiverPhoneNumber) {
+        mutableStateOf(drafts.getString(draftKey, "").orEmpty())
+    }
+    var originalDraft by rememberSaveable(me, receiverPhoneNumber) { mutableStateOf("") }
+    var toolsOpen by remember(me, receiverPhoneNumber) { mutableStateOf(false) }
+    var searching by remember(me, receiverPhoneNumber) { mutableStateOf(false) }
+    var unreadIds by remember(me, receiverPhoneNumber) { mutableStateOf(emptySet<String>()) }
+    var typedAt by remember { mutableLongStateOf(0L) }
     var messages by remember(me, receiverPhoneNumber) { mutableStateOf(listOf<Message>()) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -84,13 +105,22 @@ fun ChatScreen(
     var replyId by rememberSaveable(me, receiverPhoneNumber) { mutableStateOf("") }
     var editId by rememberSaveable(me, receiverPhoneNumber) { mutableStateOf("") }
     var confirming by remember { mutableStateOf(false) }
+    LaunchedEffect(messageText, editId) {
+        if (editId.isBlank() && drafts.getString(draftKey, "").orEmpty() != messageText) {
+            if (messageText.isNotEmpty()) delay(350)
+            persistDraft(messageText)
+        }
+    }
+    DisposableEffect(draftKey) {
+        onDispose { persistDraft(if (editId.isBlank()) messageText else originalDraft) }
+    }
     val clipboard = LocalClipboardManager.current
     val byId = remember(messages) { messages.associateBy { it.id } }
     val visible = remember(messages,stars) { if(stars) messages.filter { it.starred } else messages }
     val chosen = remember(visible,selected) { visible.filter { it.id in selected } }
     val one = chosen.singleOrNull()
     fun clearMode() {
-        if(editId.isNotEmpty()) messageText=""
+        if(editId.isNotEmpty()) messageText = originalDraft
         replyId=""
         editId=""
     }
@@ -109,6 +139,7 @@ fun ChatScreen(
             else {
                 selected=emptySet()
                 if(composer) {
+                    if (kind == "send") persistDraft("")
                     messageText=""
                     clearMode()
                     stars=false
@@ -128,7 +159,15 @@ fun ChatScreen(
     DisposableEffect(me, receiverPhoneNumber, limit, stars) {
         val stop = baseViewModel.observeMessages(me, receiverPhoneNumber,limit,stars,
             onPage = { moreRemote=it },
-            onMessages = { messages = it; loading = false },
+            onMessages = { rows ->
+                if (!stars && limit == 50) {
+                    unreadIds = (unreadIds + rows.filter { it.senderUid != me && it.readAt == 0L && !it.deleted }
+                        .map { it.id }).toList().takeLast(50).toSet()
+                }
+                messages = rows
+                loading = false
+                loadError = null
+            },
             onError = { error -> loading = false; loadError = error })
         onDispose { stop() }
     }
@@ -160,9 +199,10 @@ fun ChatScreen(
             baseViewModel.setTyping(me, receiverPhoneNumber, false)
         }
     }
-    LaunchedEffect(messageText, connected, foreground, me, receiverPhoneNumber) {
+    LaunchedEffect(typedAt, connected, foreground, me, receiverPhoneNumber, toolsOpen, searching, sending) {
         if(!connected) return@LaunchedEffect
-        val typing = foreground && messageText.isNotBlank()
+        val typing = foreground && !toolsOpen && !searching && !sending && messageText.isNotBlank() &&
+            typedAt > 0 && android.os.SystemClock.elapsedRealtime() - typedAt < 2000
         baseViewModel.setTyping(me, receiverPhoneNumber, typing)
         if (typing) {
             delay(2000)
@@ -175,8 +215,8 @@ fun ChatScreen(
         if (peerTyping) { delay(remaining); peerTyping = false }
     }
 
-    LaunchedEffect(visible, foreground, me, receiverPhoneNumber) {
-        if (foreground && messages.isNotEmpty()) {
+    LaunchedEffect(visible, foreground, me, receiverPhoneNumber, toolsOpen, searching) {
+        if (foreground && messages.isNotEmpty() && !toolsOpen && !searching) {
             baseViewModel.markRead(me, receiverPhoneNumber, visible)
         }
     }
@@ -206,6 +246,7 @@ fun ChatScreen(
             workspaceDraft = null
             if (draft.kind == Kind.SEND) {
                 messageText = ""
+                persistDraft("")
                 clearMode()
             } else selected = emptySet()
             scope.launch {
@@ -213,16 +254,46 @@ fun ChatScreen(
             }
         })
     }
+    if (searching) MessageSearch(me, receiverPhoneNumber, peer?.name.orEmpty().ifBlank { "Chat" },
+        dismiss = { searching = false }, reply = { searching = false; reply(it) })
+    if (toolsOpen) AssistSheet(me, messages, chosen, unreadIds, messageText,
+        close = { toolsOpen = false },
+        insert = { text ->
+            toolsOpen = false
+            selected = emptySet()
+            messageText = text.take(4000)
+        },
+        createTask = { body, due, id ->
+            toolsOpen = false
+            workspaceDraft = WorkspaceItem(me, Kind.TASK, body.take(4000),
+                if (id.isBlank()) "" else receiverPhoneNumber, peer?.name.orEmpty(), id, due = due)
+        })
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Column {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 10.dp, bottom = 10.dp, end = 12.dp),
+                Row(Modifier.fillMaxWidth().pointerInput(navHostController) {
+                    var drag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { drag = 0f },
+                        onDragEnd = { if (drag > 72.dp.toPx()) navHostController.popBackStack() }
+                    ) { change, amount ->
+                        change.consume()
+                        drag = (drag + amount).coerceAtLeast(0f)
+                    }
+                }.padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { navHostController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to chats")
                     }
-                    val bitmap = remember(peer?.profileImage) { peer?.profileImage?.let { baseViewModel.base64ToBitmap(it) } }
+                    val photo = peer?.profileImage
+                    val loaded by produceState<android.graphics.Bitmap?>(null, photo) {
+                        value = null
+                        if (!photo.isNullOrBlank()) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            baseViewModel.base64ToBitmap(photo)
+                        }
+                    }
+                    val bitmap = loaded
                     if (bitmap != null) {
                         Image(bitmap.asImageBitmap(), "Profile photo", Modifier.size(44.dp).clip(CircleShape),
                             contentScale = ContentScale.Crop)
@@ -247,8 +318,12 @@ fun ChatScreen(
                         }
                         Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
-                    TextButton(onClick={ stars=!stars; selected=emptySet() }) {
-                        Text(if(stars) "All messages" else "★ Starred")
+                    IconButton(onClick = { searching = true }, enabled = !sending) {
+                        Icon(Icons.Default.Search, "Search messages by keyword or date")
+                    }
+                    IconToggleButton(checked = stars, onCheckedChange = { stars = it; selected = emptySet() }) {
+                        Icon(if (stars) Icons.Default.Star else Icons.Outlined.StarBorder,
+                            if (stars) "Show all messages" else "Show starred messages")
                     }
                 }
                 HorizontalDivider()
@@ -263,6 +338,9 @@ fun ChatScreen(
                     Column(Modifier.fillMaxWidth().padding(horizontal=8.dp)) {
                         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
                             TextButton(onClick={ selected=emptySet() }) { Text("✕  ${chosen.size}") }
+                            if (!sending && chosen.all { !it.deleted && it.status.isBlank() }) {
+                                TextButton(onClick = { toolsOpen = true }) { Text("Tools") }
+                            }
                             if(one!=null && !one.deleted && one.status=="") {
                                 TextButton(onClick = {
                                     workspaceDraft = WorkspaceItem(me, Kind.TASK, one.message, receiverPhoneNumber,
@@ -271,6 +349,7 @@ fun ChatScreen(
                                 TextButton(onClick={ reply(one) }) { Text("Reply") }
                                 if(one.senderUid==me) TextButton(onClick={
                                     clearMode()
+                                    originalDraft = messageText
                                     editId=one.id
                                     messageText=one.message
                                     selected=emptySet()
@@ -416,9 +495,13 @@ fun ChatScreen(
                 TextButton(onClick={ clearMode() }) { Text("Cancel") }
             }
             Row(Modifier.fillMaxWidth().imePadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { toolsOpen = true },
+                    enabled = !sending && chosen.none { it.deleted || it.status.isNotBlank() }) {
+                    Icon(Icons.Default.AutoAwesome, "Chat tools", tint = MaterialTheme.colorScheme.primary)
+                }
                 TextField(
                     value = messageText, enabled = !sending,
-                    onValueChange = { messageText = it.take(4000) },
+                    onValueChange = { messageText = it.take(4000); typedAt = android.os.SystemClock.elapsedRealtime() },
                     placeholder = { Text("Message") },
                     modifier = Modifier.weight(1f), maxLines = 4,
                     shape = RoundedCornerShape(26.dp),

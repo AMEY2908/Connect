@@ -34,6 +34,9 @@ private val DarkScheme = darkColorScheme(
     surfaceVariant = Color(0xFF263235), onSurfaceVariant = Color(0xFFBCCDCB),
     surfaceContainer = Color(0xFF1D282A), surfaceContainerHigh = Color(0xFF243032),
     surfaceContainerHighest = Color(0xFF2B383A), surfaceContainerLow = Color(0xFF192325),
+    surfaceTint = Color(0xFF86DCCE), surfaceDim = Color(0xFF101819),
+    surfaceBright = Color(0xFF344143), surfaceContainerLowest = Color(0xFF0B1213),
+    tertiary = Color(0xFFADCBF8), onTertiary = Color(0xFF103153),
     outline = Color(0xFF899D9C), outlineVariant = Color(0xFF3A4A4C)
 )
 

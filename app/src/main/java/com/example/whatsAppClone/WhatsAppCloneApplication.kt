@@ -7,6 +7,11 @@ import dagger.hilt.android.HiltAndroidApp
 class WhatsAppCloneApplication: Application() {
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.CONNECT_CLOUD_AI) {
+            com.google.firebase.appcheck.FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                connectCheckProvider()
+            )
+        }
         com.google.firebase.auth.FirebaseAuth.getInstance().addAuthStateListener { auth ->
             auth.currentUser?.uid?.let { uid ->
                 com.example.whatsAppClone.data.scheduleSync(this, uid)

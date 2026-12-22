@@ -17,11 +17,12 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        buildConfigField("boolean", "CONNECT_CLOUD_AI", providers.gradleProperty("connectCloudAi").orNull.equals("true", true).toString())
         applicationId = "com.example.whatsAppClone"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -46,12 +47,21 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
         viewBinding = true
     }
 }
 
 dependencies {
+    implementation("com.google.mlkit:entity-extraction:16.0.0-beta6")
+    implementation("com.google.mlkit:smart-reply:17.0.4")
+    implementation("com.google.mlkit:language-id:17.0.6")
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.firebase:firebase-ai:17.5.0")
+    debugImplementation("com.google.firebase:firebase-appcheck-debug:19.0.1")
+    implementation("com.google.firebase:firebase-appcheck-playintegrity:19.0.1")
     implementation("androidx.room:room-runtime:2.7.2")
     implementation("androidx.room:room-ktx:2.7.2")
     ksp("androidx.room:room-compiler:2.7.2")

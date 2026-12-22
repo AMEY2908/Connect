@@ -113,6 +113,17 @@ fun SettingScreen(
             HorizontalDivider()
             Spacer(Modifier.height(24.dp))
 
+            Text("Chat tools", style = MaterialTheme.typography.titleMedium)
+            Text("Tap the sparkles beside a draft or select messages and tap Tools. Translation and date detection download models on first use. Drafts and pins stay on this device.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            Text(if (com.example.whatsAppClone.BuildConfig.CONNECT_CLOUD_AI)
+                "Gemini available · Requires approval each time · 10 attempts per day on this device"
+                else "Cloud AI off · On-device tools available", color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(12.dp))
+            Text("Swipe between the four main tabs. Swipe right on a chat header to go back or on a message to reply.",
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(24.dp))
             Button(
                 onClick = {
                     activity?.let {

@@ -90,7 +90,7 @@ fun WorkspaceEditor(
             error = when {
                 draft.body.isBlank() -> "Enter some text first."
                 send && (draft.due <= now || draft.peer.isBlank()) -> "Choose a future send time."
-                task && draft.due != original.due && draft.due in 1L..now -> "Choose a future deadline."
+                task && (creating || draft.due != original.due) && draft.due in 1L..now -> "Choose a future deadline."
                 task && !draft.done && draft.lead >= 0 && (draft.trigger() ?: 0) <= now ->
                     "Choose a later reminder or switch it off."
                 task && draft.trigger() != null && !context.canRemind() ->
@@ -172,6 +172,12 @@ fun WorkspaceEditor(
                         if (task && draft.due > 0) IconButton(onClick = {
                             draft = draft.copy(due = 0, lead = -1); error = ""
                         }) { Icon(Icons.Default.Close, "Remove deadline") }
+                    }
+                }
+                if (task && draft.due == 0L && !draft.done) {
+                    com.example.whatsAppClone.assist.TaskDates(draft.body, !busy) { time ->
+                        draft = draft.copy(due = time)
+                        error = ""
                     }
                 }
                 if (task && draft.due > 0 && !draft.done) {
