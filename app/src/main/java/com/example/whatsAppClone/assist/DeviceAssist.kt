@@ -67,8 +67,15 @@ internal object DeviceAssist {
             val side = maxOf(info.size.height, info.size.width)
             if (side > 2048) decoder.setTargetSampleSize((side + 2047) / 2048)
         }
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use {
-            it.process(InputImage.fromBitmap(bitmap, 0)).await().text.trim()
+        try {
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use {
+                it.process(InputImage.fromBitmap(bitmap, 0)).await().text.trim()
+            }
+        } catch (e: com.google.mlkit.common.MlKitException) {
+            if (e.errorCode == com.google.mlkit.common.MlKitException.UNAVAILABLE) {
+                throw AssistIssue("Scanner unavailable. Connect to the internet, check Google Play services and retry after the scanner downloads.")
+            }
+            throw AssistIssue("Could not scan this photo. Check Google Play services or try another image.")
         }
     }
 }

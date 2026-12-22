@@ -203,6 +203,8 @@ internal fun AssistSheet(
                     }
                     OutlinedButton(onClick = { pickImage.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
                         enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Scan text from a photo") }
+                    Text("Google Play services downloads the scanner on first use. Photos stay on this device.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (source.isNotBlank()) {
                         Excerpt(when {
                             picked.isNotEmpty() -> "Selection"

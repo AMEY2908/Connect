@@ -113,6 +113,8 @@ fun SettingScreen(
             HorizontalDivider()
             Spacer(Modifier.height(24.dp))
 
+            StorageSection()
+            Spacer(Modifier.height(24.dp))
             Text("Chat tools", style = MaterialTheme.typography.titleMedium)
             Text("Tap the sparkles beside a draft or select messages and tap Tools. Translation and date detection download models on first use. Drafts and pins stay on this device.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

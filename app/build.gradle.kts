@@ -21,15 +21,21 @@ android {
         applicationId = "com.example.whatsAppClone"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.4.1"
+        // Optional single-architecture APK for a compatible physical phone.
+        // Leave this unset for Play bundles and emulators.
+        if (providers.gradleProperty("connectArm64Only").orNull == "true") {
+            ndk { abiFilters += "arm64-v8a" }
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -58,7 +64,7 @@ dependencies {
     implementation("com.google.mlkit:smart-reply:17.0.4")
     implementation("com.google.mlkit:language-id:17.0.6")
     implementation("com.google.mlkit:translate:17.0.3")
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
     implementation("com.google.firebase:firebase-ai:17.5.0")
     debugImplementation("com.google.firebase:firebase-appcheck-debug:19.0.1")
     implementation("com.google.firebase:firebase-appcheck-playintegrity:19.0.1")
@@ -90,7 +96,6 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.firebase.database)
     implementation(libs.firebase.auth)
-    implementation(libs.firebase.crashlytics.buildtools)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
