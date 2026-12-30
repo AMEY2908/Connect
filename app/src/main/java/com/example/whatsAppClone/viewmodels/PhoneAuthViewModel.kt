@@ -18,13 +18,10 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import android.content.Context
 import android.graphics.Bitmap
-import android.util.Base64
+import com.example.whatsAppClone.data.encodePhoto
 import androidx.compose.runtime.mutableStateOf
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import java.io.ByteArrayOutputStream
 
 @HiltViewModel
 class PhoneAuthViewModel @Inject constructor(
@@ -141,12 +138,11 @@ class PhoneAuthViewModel @Inject constructor(
     fun saveUserProfile(userID: String,name: String,status: String,profileImage:Bitmap?, existingPhoto:String? = null){
 //        val database= FirebaseDatabase.getInstance().reference
         isSaveSuccessful.value=false
-        val encodeImage=profileImage?.let { convertBitmaptoBase64(it)} ?: existingPhoto
+        val encodeImage=profileImage?.let { encodePhoto(it)} ?: existingPhoto
         val userProfile= PhoneAuthUser(
             userId = userID,
             name = name,
             status = status,
-            phoneNumber = Firebase.auth.currentUser?.phoneNumber ?: "",
             profileImage = encodeImage,
         )
         database.reference.child("users").child(userID).setValue(userProfile)
@@ -155,12 +151,6 @@ class PhoneAuthViewModel @Inject constructor(
                 isSaveSuccessful.value=false
                 _saveErrorEvent.tryEmit(it.message ?: "Failed to save profile")
             }
-    }
-    private fun convertBitmaptoBase64(bitmap: Bitmap): String{
-        val byteArrayOutputStream = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG,100,byteArrayOutputStream)
-        val byteArray=byteArrayOutputStream.toByteArray()
-        return Base64.encodeToString(byteArray, Base64.DEFAULT)
     }
     fun resetAuthState() {
         hasNavigated=false

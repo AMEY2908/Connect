@@ -19,7 +19,18 @@ fun Message.cache(owner:String, peer:String) = Cached(owner,peer,id,timeStamp,Js
 data class Flag(val owner:String, val peer:String, val id:String, val hidden:Boolean, val starred:Boolean)
 
 @Entity(primaryKeys = ["owner","peer"])
-data class Contact(val owner:String, val peer:String, val name:String)
+data class Contact(
+    val owner:String, val peer:String, val name:String,
+    @ColumnInfo(defaultValue="") val status:String = "",
+    @ColumnInfo(defaultValue="") val photo:String = ""
+)
+
+val CONTACT_MIGRATION = object : androidx.room.migration.Migration(3, 4) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Contact ADD COLUMN status TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE Contact ADD COLUMN photo TEXT NOT NULL DEFAULT ''")
+    }
+}
 
 @Entity
 data class Pending(
@@ -55,7 +66,7 @@ interface ChatDao {
     suspend fun discard(uid:String,peer:String,id:String)
 }
 
-@Database(entities=[Cached::class,Flag::class,Contact::class,Pending::class,WorkspaceItem::class,PinnedChat::class],version=3,exportSchema=false)
+@Database(entities=[Cached::class,Flag::class,Contact::class,Pending::class,WorkspaceItem::class,PinnedChat::class],version=4,exportSchema=false)
 abstract class MessageStore : RoomDatabase() {
     abstract fun dao():ChatDao
     abstract fun workspace(): WorkspaceDao
@@ -64,7 +75,7 @@ abstract class MessageStore : RoomDatabase() {
         @Volatile private var instance:MessageStore? = null
         fun get(context:Context) = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext,MessageStore::class.java,"connect.db")
-                .addMigrations(WORKSPACE_MIGRATION, CHAT_TOOLS_MIGRATION).build().also { instance=it }
+                .addMigrations(WORKSPACE_MIGRATION, CHAT_TOOLS_MIGRATION, CONTACT_MIGRATION).build().also { instance=it }
         }
     }
 }

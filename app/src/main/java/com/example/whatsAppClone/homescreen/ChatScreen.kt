@@ -13,8 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.whatsAppClone.workspace.*
 import androidx.compose.material.icons.automirrored.filled.Send
 import com.example.whatsAppClone.viewmodels.displayText
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.foundation.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -33,8 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,9 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.animation.AnimatedVisibility
+import com.example.whatsAppClone.ui.theme.LocalAccent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -52,18 +49,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavHostController
-import com.example.whatsAppClone.data.PeerPresence
 import com.example.whatsAppClone.viewmodels.BaseViewModel
 import com.example.whatsAppClone.viewmodels.Message
-import com.example.whatsAppClone.viewmodels.ReceiptState
-import com.example.whatsAppClone.viewmodels.receiptState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -93,12 +84,17 @@ fun ChatScreen(
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
+    val directory by baseViewModel.directory.collectAsState()
+    val allPresence by baseViewModel.presence.collectAsState()
+    val link by baseViewModel.connected.collectAsState()
+    val peer = remember(directory, receiverPhoneNumber) { directory.users.find { it.userId == receiverPhoneNumber } }
+    val presence = allPresence[receiverPhoneNumber]
+    val connected = link == true
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
     var moreRemote by remember { mutableStateOf(false) }
-    var connected by remember { mutableStateOf(false) }
     var limit by remember { mutableIntStateOf(50) }
     var stars by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
@@ -172,10 +168,8 @@ fun ChatScreen(
         onDispose { stop() }
     }
 
-    var peer by remember(receiverPhoneNumber) { mutableStateOf<ChatList?>(null) }
     var typingAt by remember(receiverPhoneNumber) { mutableStateOf<Long?>(null) }
     var peerTyping by remember(receiverPhoneNumber) { mutableStateOf(false) }
-    var presence by remember(receiverPhoneNumber) { mutableStateOf<PeerPresence?>(null) }
     var offset by remember { mutableStateOf(0L) }
     val owner = LocalLifecycleOwner.current
     var foreground by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
@@ -189,13 +183,10 @@ fun ChatScreen(
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     DisposableEffect(me, receiverPhoneNumber) {
-        val stopConnection=baseViewModel.observeConnection { connected=it }
         val stopTyping = baseViewModel.observeTyping(me, receiverPhoneNumber) { typingAt = it }
-        val stopPeer = baseViewModel.observePeer(receiverPhoneNumber) { peer = it }
-        val stopPresence = baseViewModel.observePresence(receiverPhoneNumber) { presence = it }
         val stopOffset = baseViewModel.observeServerOffset { offset = it }
         onDispose {
-            stopConnection(); stopTyping(); stopPeer(); stopPresence(); stopOffset()
+            stopTyping(); stopOffset()
             baseViewModel.setTyping(me, receiverPhoneNumber, false)
         }
     }
@@ -223,8 +214,20 @@ fun ChatScreen(
     val zone=ZoneId.systemDefault()
     val today=LocalDate.now(zone)
     val clock=remember { DateTimeFormatter.ofPattern("HH:mm") }
-    val calendar=remember { DateTimeFormatter.ofPattern("d MMM yyyy") }
     val reversed=remember(visible) { visible.asReversed() }
+
+    // The list keeps its place when a row is added, which used to hide new messages below the edge.
+    val atLatest by remember { derivedStateOf { listState.firstVisibleItemIndex <= 1 } }
+    var seenId by remember(me, receiverPhoneNumber) { mutableStateOf("") }
+    val newest = reversed.firstOrNull()
+    val unseen = remember(reversed, seenId) {
+        if (reversed.none { it.id == seenId }) 0 else reversed.takeWhile { it.id != seenId }.count { it.senderUid != me }
+    }
+    LaunchedEffect(newest?.id) {
+        if (newest != null && seenId.isNotEmpty() && (listState.firstVisibleItemIndex <= 2 || newest.senderUid == me))
+            listState.animateScrollToItem(0)
+    }
+    LaunchedEffect(newest?.id, atLatest) { if (atLatest) seenId = newest?.id.orEmpty() }
     if(confirming) AlertDialog(
         onDismissRequest={ confirming=false },
         title={ Text("Delete ${chosen.size} selected?") },
@@ -286,37 +289,23 @@ fun ChatScreen(
                     IconButton(onClick = { navHostController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to chats")
                     }
-                    val photo = peer?.profileImage
-                    val loaded by produceState<android.graphics.Bitmap?>(null, photo) {
-                        value = null
-                        if (!photo.isNullOrBlank()) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                            baseViewModel.base64ToBitmap(photo)
-                        }
-                    }
-                    val bitmap = loaded
-                    if (bitmap != null) {
-                        Image(bitmap.asImageBitmap(), "Profile photo", Modifier.size(44.dp).clip(CircleShape),
-                            contentScale = ContentScale.Crop)
-                    } else Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(44.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(peer?.name?.take(1)?.uppercase() ?: "?", fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    Avatar(peer?.name, peer?.profileImage, 44.dp, online = connected && presence?.online == true)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(peer?.name?.takeIf { it.isNotBlank() } ?: "Contact",
                             style = MaterialTheme.typography.titleLarge, maxLines = 1)
                         val status = when {
-                            !connected -> "Offline · changes will queue"
+                            link == false -> "Offline · changes will queue"
                             peerTyping -> "typing…"
                             presence?.online == true -> "online"
-                            presence?.lastSeen != null -> "last seen " + SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
-                                .format(Date(presence!!.lastSeen!!))
+                            presence?.lastSeen != null -> lastSeenLabel(presence.lastSeen, System.currentTimeMillis() + offset, zone)
                             presence != null -> "offline"
-                            else -> "Status unavailable"
+                            !connected -> "Connecting…"
+                            else -> ""
                         }
-                        Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        Text(status, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                            color = if (peerTyping || (connected && presence?.online == true)) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconButton(onClick = { searching = true }, enabled = !sending) {
                         Icon(Icons.Default.Search, "Search messages by keyword or date")
@@ -326,7 +315,7 @@ fun ChatScreen(
                             if (stars) "Show all messages" else "Show starred messages")
                     }
                 }
-                HorizontalDivider()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
         }
     ) { padding ->
@@ -385,23 +374,19 @@ fun ChatScreen(
             val canLoad=!stars && (messages.size>=limit || moreRemote)
             if(!loading && visible.isEmpty()) Text(if(stars) "No saved messages on this device" else "Say hello to start the conversation.",
                 Modifier.padding(16.dp))
+            Box(Modifier.weight(1f).fillMaxWidth().chatBackdrop()) {
             LazyColumn(state=listState,reverseLayout=true,
-                modifier=Modifier.weight(1f).fillMaxWidth().padding(horizontal=10.dp),
+                modifier=Modifier.fillMaxSize().padding(horizontal=10.dp),
                 contentPadding=PaddingValues(vertical=12.dp)) {
                 itemsIndexed(reversed,key={ _,item -> item.id }) { index,message ->
-                    Column {
+                    Column(Modifier.animateItem()) {
                         val moment=Instant.ofEpochMilli(message.timeStamp).atZone(zone)
                         val day=moment.toLocalDate()
-                        val previous=reversed.getOrNull(index+1)?.let { Instant.ofEpochMilli(it.timeStamp).atZone(zone).toLocalDate() }
-                        if(day!=previous) Box(Modifier.fillMaxWidth().padding(vertical=10.dp),contentAlignment=Alignment.Center) {
-                            Surface(shape=CircleShape,tonalElevation=2.dp) {
-                                Text(when(day) {
-                                    today -> "Today"
-                                    today.minusDays(1) -> "Yesterday"
-                                    else -> calendar.format(day)
-                                },Modifier.padding(horizontal=14.dp,vertical=5.dp),style=MaterialTheme.typography.labelMedium)
-                            }
-                        }
+                        val older=reversed.getOrNull(index+1)
+                        val first=!message.joins(older,zone)
+                        val last=!message.joins(reversed.getOrNull(index-1),zone)
+                        if(older==null || Instant.ofEpochMilli(older.timeStamp).atZone(zone).toLocalDate()!=day)
+                            DayPill(dayLabel(day,today))
                         var drag by remember { mutableFloatStateOf(0f) }
                         val shift by animateFloatAsState(drag,label="Reply swipe")
                         val marked=message.id in selected
@@ -419,66 +404,15 @@ fun ChatScreen(
                                     change.consume()
                                     drag=(drag+amount).coerceIn(0f,88.dp.toPx())
                                 }
-                            }.combinedClickable(onClick={ if(selected.isNotEmpty()) toggle() },onLongClick={ toggle() }),
+                            }.combinedClickable(onClick={ if(selected.isNotEmpty()) toggle() },onLongClick={ toggle() })
+                            .padding(top=if(first) 6.dp else 2.dp,bottom=1.dp),
                             horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = when {
-                                    message.deleted -> MaterialTheme.colorScheme.surface
-                                    mine -> MaterialTheme.colorScheme.primaryContainer
-                                    else -> MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                border = if(message.deleted) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                                modifier = Modifier.padding(vertical = 4.dp).widthIn(max = 310.dp)
-                            ) {
-                                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                    if(message.replyTo.isNotEmpty()) {
-                                        val source=byId[message.replyTo]
-                                        Surface(shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.surface) {
-                                            Text("↪ " + (source?.displayText(me) ?: "Original unavailable"),Modifier.padding(8.dp),
-                                                maxLines=2,style=MaterialTheme.typography.bodySmall)
-                                        }
-                                        Spacer(Modifier.height(6.dp))
-                                    }
-                                    if (message.deleted) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.Block, null, Modifier.size(16.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(message.displayText(me), fontStyle = FontStyle.Italic,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    } else Text(message.message, color = if (mine) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface)
-                                    if(message.reactions.isNotEmpty()) Text(message.reactions.values.joinToString(" "))
-                                    if(message.status=="Failed") Row {
-                                        TextButton(onClick={ action("retry",items=listOf(message)) }) { Text("Retry") }
-                                        TextButton(onClick={ action("discard",items=listOf(message)) }) { Text("Discard") }
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                                        if(message.starred) Text("★  ")
-                                        if(message.edited) Text("Edited  ",style=MaterialTheme.typography.labelSmall)
-                                        if(message.status!="") Text(message.status+"  ",style=MaterialTheme.typography.labelSmall)
-                                        Text(clock.format(moment),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        if (mine && !message.deleted && message.status=="") {
-                                            Spacer(Modifier.width(5.dp))
-                                            val state = message.receiptState()
-                                            val icon = if (state == ReceiptState.SENT) Icons.Default.Check else Icons.Default.DoneAll
-                                            val label = when (state) {
-                                                ReceiptState.SENT -> "Sent"
-                                                ReceiptState.DELIVERED -> "Delivered"
-                                                ReceiptState.READ -> "Read"
-                                            }
-                                            Icon(icon, contentDescription = label, modifier = Modifier.size(17.dp),
-                                                tint = if (message.receiptState() == ReceiptState.READ) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                            }
+                            MessageBubble(message, me,
+                                quoted = if (message.deleted || message.replyTo.isEmpty()) null
+                                    else byId[message.replyTo]?.displayText(me) ?: "Original unavailable",
+                                first = first, last = last, time = clock.format(moment),
+                                retry = { action("retry", items = listOf(message)) },
+                                discard = { action("discard", items = listOf(message)) })
                         }
                     }
                 }
@@ -488,6 +422,11 @@ fun ChatScreen(
                     }
                 }
             }
+            if (!atLatest) JumpToLatest(unseen, Modifier.align(Alignment.BottomEnd).padding(14.dp)) {
+                scope.launch { listState.animateScrollToItem(0) }
+            }
+            }
+            AnimatedVisibility(peerTyping) { TypingBubble(peer?.name.orEmpty().ifBlank { "Contact" }) }
             if(replyId!="" || editId!="") Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),
                 verticalAlignment=Alignment.CenterVertically) {
                 Text(if(editId!="") "Editing message" else "↪ "+(byId[replyId]?.displayText(me) ?: "Original unavailable"),
@@ -524,7 +463,7 @@ fun ChatScreen(
                 val palette = MaterialTheme.colorScheme
                 Box(
                     modifier = Modifier.size(48.dp).clip(CircleShape)
-                        .background(if (active) palette.primary else palette.surfaceVariant)
+                        .background(if (active) Brush.linearGradient(LocalAccent.current) else SolidColor(palette.surfaceVariant))
                         .combinedClickable(
                             enabled = active,
                             onLongClickLabel = if (schedule != null) "Schedule message" else null,
@@ -539,7 +478,7 @@ fun ChatScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, if (editId.isEmpty()) "Send message" else "Save edit",
-                        tint = if (active) palette.onPrimary else palette.onSurfaceVariant)
+                        tint = if (active) Color.White else palette.onSurfaceVariant)
                 }
             }
         }

@@ -50,11 +50,17 @@ object PresenceManager {
                 session = ref
                 ref.onDisconnect().setValue(ServerValue.TIMESTAMP).addOnSuccessListener {
                     if (token == generation && session == ref) ref.setValue(true)
+                        .addOnSuccessListener { if (token == generation) dropOldSessions(sessions) }
                 }
             }
             override fun onCancelled(error: DatabaseError) = Unit
         }.also { connected.addValueEventListener(it) }
     }
-}
 
-data class PeerPresence(val online: Boolean = false, val lastSeen: Long? = null)
+    // Every app start used to leave a "last seen" entry behind. Only the newest is needed.
+    private fun dropOldSessions(sessions: DatabaseReference) {
+        sessions.get().addOnSuccessListener { all ->
+            all.children.filter { it.key != sessionKey && it.value is Number }.forEach { it.ref.removeValue() }
+        }
+    }
+}

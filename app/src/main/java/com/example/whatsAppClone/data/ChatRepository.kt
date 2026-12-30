@@ -17,29 +17,6 @@ class ChatRepository @Inject constructor(@ApplicationContext private val context
     private val db = FirebaseDatabase.getInstance()
     private val auth = FirebaseAuth.getInstance()
 
-    fun observeUsers(me: String, result: (List<ChatList>) -> Unit, error: (String) -> Unit): () -> Unit {
-        val ref = db.getReference("users")
-        var live=false
-        val initial=scope.launch {
-            val saved=dao.contacts(me)
-            if(!live && saved.isNotEmpty() && auth.currentUser?.uid==me)
-                result(saved.map { ChatList(name=it.name,userId=it.peer) })
-        }
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                live=true
-                val contacts=snapshot.children.filter { it.key != me }.mapNotNull { child ->
-                    child.getValue(ChatList::class.java)?.copy(userId = child.key)
-                }.sortedBy { it.name.orEmpty().lowercase() }
-                result(contacts)
-                scope.launch { dao.contacts(contacts.map { Contact(me,it.userId!!,it.name.orEmpty()) }) }
-            }
-            override fun onCancelled(e: DatabaseError) { error(e.message) }
-        }
-        ref.addValueEventListener(listener)
-        return { initial.cancel(); ref.removeEventListener(listener) }
-    }
-
     private fun thread(me:String,peer:String)=threadRef(me,peer)
 
     fun applyAction(me:String,peer:String,kind:String,items:List<Message>,value:String,
@@ -110,7 +87,10 @@ class ChatRepository @Inject constructor(@ApplicationContext private val context
         if (auth.currentUser?.uid != me) return {}
         val history = mutableMapOf<String, List<Message>>()
         val stops = mutableListOf<() -> Unit>()
+        val expected = users.count { it.userId != null }
         fun publish() {
+            // Wait for every local history so rows never flash an empty preview.
+            if (history.size < expected) return
             result(users.map { user ->
                 val messages = history[user.userId].orEmpty()
                 ConversationPreview(
@@ -121,7 +101,6 @@ class ChatRepository @Inject constructor(@ApplicationContext private val context
             }.sortedWith(compareByDescending<ConversationPreview> { it.lastMessage?.timeStamp ?: 0L }
                 .thenBy { it.user.name.orEmpty().lowercase() }))
         }
-        publish()
         users.forEach { user ->
             val peer = user.userId ?: return@forEach
             stops.add(observeMessages(me, peer, { messages ->
@@ -165,43 +144,6 @@ class ChatRepository @Inject constructor(@ApplicationContext private val context
         val listener = object : ValueEventListener {
             override fun onDataChange(s: DataSnapshot) { result(s.getValue(Long::class.java)) }
             override fun onCancelled(e: DatabaseError) { result(null) }
-        }
-        ref.addValueEventListener(listener)
-        return { ref.removeEventListener(listener) }
-    }
-
-    fun observePeer(peer: String, result: (ChatList?) -> Unit): () -> Unit {
-        if (peer.isBlank() || auth.currentUser == null) return {}
-        val ref = db.getReference("users").child(peer)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(s: DataSnapshot) { result(s.getValue(ChatList::class.java)) }
-            override fun onCancelled(e: DatabaseError) { result(null) }
-        }
-        ref.addValueEventListener(listener)
-        return { ref.removeEventListener(listener) }
-    }
-
-    fun observePresence(peer: String, result: (PeerPresence?) -> Unit): () -> Unit {
-        if (peer.isBlank()) return {}
-        val ref = db.getReference("presence").child(peer).child("sessions")
-        val listener = object : ValueEventListener {
-            override fun onDataChange(s: DataSnapshot) {
-                result(PeerPresence(
-                    s.children.any { it.value == true },
-                    s.children.mapNotNull { (it.value as? Number)?.toLong() }.maxOrNull()
-                ))
-            }
-            override fun onCancelled(e: DatabaseError) { result(null) }
-        }
-        ref.addValueEventListener(listener)
-        return { ref.removeEventListener(listener) }
-    }
-
-    fun observeConnection(result:(Boolean)->Unit):()->Unit {
-        val ref=db.getReference(".info/connected")
-        val listener=object:ValueEventListener {
-            override fun onDataChange(snapshot:DataSnapshot) { result(snapshot.value==true) }
-            override fun onCancelled(error:DatabaseError) { result(false) }
         }
         ref.addValueEventListener(listener)
         return { ref.removeEventListener(listener) }
