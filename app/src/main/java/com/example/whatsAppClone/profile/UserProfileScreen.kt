@@ -9,9 +9,7 @@ import kotlinx.coroutines.tasks.await
 import com.google.firebase.database.FirebaseDatabase
 import com.example.whatsAppClone.dependency.PhoneAuthUser
 import android.graphics.Bitmap
-import android.graphics.ImageDecoder
 import android.net.Uri
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,7 +52,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
-import coil3.compose.rememberAsyncImagePainter
+import com.example.whatsAppClone.data.PeopleStore
+import com.example.whatsAppClone.data.decodePhoto
+import com.example.whatsAppClone.data.readPhoto
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.whatsAppClone.R
 import com.example.whatsAppClone.navigation.Routes
 import com.example.whatsAppClone.viewmodels.PhoneAuthViewModel
@@ -68,7 +72,7 @@ fun UserProfileScreen(
 ) {
     var name by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
-    var profileImageUri by remember { mutableStateOf<Uri?>(null) }
+    val scope = rememberCoroutineScope()
     var bitmapImage by remember { mutableStateOf<Bitmap?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf(false) }
@@ -89,18 +93,15 @@ fun UserProfileScreen(
         failed = false
         try {
             require(userId.isNotBlank())
-            val profile = FirebaseDatabase.getInstance().getReference("users").child(userId)
-                .get().await().getValue(PhoneAuthUser::class.java)
+            val cached = PeopleStore.mine.value?.takeIf { it.userId == userId }
+            val profile = if (cached != null) PhoneAuthUser(userId, cached.name.orEmpty(), cached.status.orEmpty(), cached.profileImage)
+                else FirebaseDatabase.getInstance().getReference("users").child(userId)
+                    .get().await().getValue(PhoneAuthUser::class.java)
             name = profile?.name.orEmpty()
             status = profile?.status.orEmpty()
             oldPhoto = profile?.profileImage
-            oldBitmap = oldPhoto?.let {
-                runCatching {
-                    val bytes = android.util.Base64.decode(it, android.util.Base64.DEFAULT)
-                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                }.getOrNull()
-            }
             loaded = true
+            oldBitmap = oldPhoto?.let { withContext(Dispatchers.Default) { decodePhoto(it) } }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) { failed = true }
@@ -127,22 +128,10 @@ fun UserProfileScreen(
     val imagePickLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        profileImageUri = uri
-        uri?.let {
-            bitmapImage = if (Build.VERSION.SDK_INT < 28) {
-                @Suppress("DEPRECATION")
-                android.provider.MediaStore.Images.Media.getBitmap(
-                    context.contentResolver,
-                    it
-                )
-            } else {
-                ImageDecoder.decodeBitmap(
-                    ImageDecoder.createSource(
-                        context.contentResolver,
-                        it
-                    )
-                )
-            }
+        if (uri != null) scope.launch {
+            val picked = withContext(Dispatchers.IO) { runCatching { readPhoto(context.contentResolver, uri) }.getOrNull() }
+            if (picked != null) bitmapImage = picked
+            else Toast.makeText(context, "Could not open that photo", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -176,15 +165,6 @@ fun UserProfileScreen(
                     contentScale = ContentScale.Crop
                 )
 
-                profileImageUri != null -> Image(
-                    painter = rememberAsyncImagePainter(
-                        profileImageUri
-                    ),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-
                 oldBitmap != null -> Image(oldBitmap!!.asImageBitmap(), "Current photo",
                     Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 else -> Image(
@@ -202,7 +182,6 @@ fun UserProfileScreen(
                 oldPhoto = null
                 oldBitmap = null
                 bitmapImage = null
-                profileImageUri = null
             }) { Text("Remove photo") }
         }
         Text(text = phoneNumber)

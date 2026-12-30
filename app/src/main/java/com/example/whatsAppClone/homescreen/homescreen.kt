@@ -10,12 +10,16 @@ import kotlin.math.abs
 import androidx.activity.compose.LocalActivity
 import com.example.whatsAppClone.workspace.WorkspaceScreen
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.graphics.Brush
+import com.example.whatsAppClone.ui.theme.LocalTitleAccent
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import com.example.whatsAppClone.ui.theme.LocalDisplay
@@ -31,7 +35,6 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddComment
@@ -43,19 +46,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.Image
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.example.whatsAppClone.data.ConversationPreview
 import com.example.whatsAppClone.navigation.Routes
 import com.example.whatsAppClone.viewmodels.BaseViewModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private val homeTitles = listOf("Connect", "Workspace", "Starred", "People")
 
@@ -64,7 +64,9 @@ private val homeTitles = listOf("Connect", "Workspace", "Starred", "People")
 fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseViewModel) {
     val state by homeBaseViewModel.directory.collectAsState()
     var search by rememberSaveable { mutableStateOf("") }
-    var previews by remember { mutableStateOf<List<ConversationPreview>>(emptyList()) }
+    val previews = homeBaseViewModel.previews
+    val presence by homeBaseViewModel.presence.collectAsState()
+    val connected by homeBaseViewModel.connected.collectAsState()
     val me = homeBaseViewModel.currentUid()
     var unread by rememberSaveable { mutableStateOf(false) }
     val activity = LocalActivity.current
@@ -83,17 +85,12 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
         focus.clearFocus()
     }
 
-    DisposableEffect(homeBaseViewModel) {
-        homeBaseViewModel.startDirectory()
-        onDispose { homeBaseViewModel.stopDirectory() }
-    }
     val ids = remember(state.users) { state.users.mapNotNull { it.userId }.sorted() }
     DisposableEffect(me, ids) {
-        previews = emptyList()
         if (me.isBlank() || ids.isEmpty()) onDispose {}
         else {
             val stop = homeBaseViewModel.observePreviews(me, state.users,
-                callback = { previews = it }, onError = { /* Directory error remains visible in state. */ })
+                callback = { homeBaseViewModel.previews = it }, onError = { /* Directory error remains visible in state. */ })
             onDispose { stop() }
         }
     }
@@ -115,6 +112,7 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
             match && (!unread || row.unreadCount > 0)
         }.sortedByDescending { it.user.userId in pinSet }
     }
+    fun online(uid: String?) = connected == true && presence[uid]?.online == true
     fun openChat(uid: String) {
         focus.clearFocus()
         showNewChat = false
@@ -136,7 +134,7 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
             }
         ) { padding ->
             Box(Modifier.padding(padding).fillMaxSize()) {
-                ContactDirectory(state.users, homeBaseViewModel, ::openChat)
+                ContactDirectory(state.users, homeBaseViewModel, ::online, ::openChat)
             }
         }
         return
@@ -145,8 +143,10 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { AnimatedContent(homeTitles[tab], label = "Page title") { title -> Text(title, style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold) } },
+                title = { AnimatedContent(homeTitles[tab], label = "Page title") { title ->
+                    Text(title, style = if (title != "Connect") MaterialTheme.typography.headlineSmall
+                        else MaterialTheme.typography.headlineMedium.copy(brush = Brush.linearGradient(LocalTitleAccent.current)))
+                } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 actions = {
                     IconButton(onClick = { navHostController.navigate(Routes.UserProfileScreen) }) {
@@ -178,7 +178,7 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
             }
             Box(pageStyle) {
                 if (page == 3) {
-                    ContactDirectory(state.users, homeBaseViewModel, ::openChat)
+                    ContactDirectory(state.users, homeBaseViewModel, ::online, ::openChat)
                     return@Box
                 }
                 if (page == 1) {
@@ -186,7 +186,7 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
                     return@Box
                 }
                 if (page == 2) {
-                    StarredPage(me, currentRows, homeBaseViewModel, ::openChat)
+                    StarredPage(me, currentRows, ::openChat)
                     return@Box
                 }
                 Box(Modifier.fillMaxSize()) {
@@ -211,10 +211,12 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
                                 Text(when { search.isNotBlank() -> "No matching chats"; unread -> "No unread chats"; else -> "Loading chats…" })
                             }
                             else -> LazyColumn(state = chatListState, contentPadding = PaddingValues(bottom = 96.dp)) {
+                                val active = state.users.filter { online(it.userId) }
+                                if (active.isNotEmpty() && search.isBlank() && !unread) item("online") { OnlineStrip(active, ::openChat) }
                                 items(viewRows, key = { it.user.userId.orEmpty() }) { row ->
                                     val uid = row.user.userId.orEmpty()
                                     val pinned = uid in pinSet
-                                    ConversationRow(row, homeBaseViewModel, pinned, togglePin = {
+                                    ConversationRow(row, me, online(uid), Modifier.animateItem(), pinned, togglePin = {
                                         scope.launch {
                                             val chat = PinnedChat(me, uid)
                                             try {
@@ -225,7 +227,6 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
                                     }) {
                                         row.user.userId?.let(::openChat)
                                     }
-                                    HorizontalDivider(Modifier.padding(start = 64.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                                 }
                             }
                         }
@@ -243,12 +244,8 @@ fun Homescreen(navHostController: NavHostController, homeBaseViewModel: BaseView
     }
 }
 
-private fun ChatList.matchesSearch(query: String): Boolean {
-    if (query.isBlank() || name.orEmpty().contains(query, ignoreCase = true)) return true
-    val digits = query.filter { it.isDigit() }
-    return digits.isNotEmpty() && query.none { it.isLetter() } &&
-        phoneNumber.orEmpty().filter { it.isDigit() }.contains(digits)
-}
+private fun ChatList.matchesSearch(query: String): Boolean =
+    query.isBlank() || name.orEmpty().contains(query, ignoreCase = true)
 
 @Composable
 private fun SearchField(value: String, hint: String, onChange: (String) -> Unit) {
@@ -274,7 +271,7 @@ private fun SearchField(value: String, hint: String, onChange: (String) -> Unit)
 }
 
 @Composable
-private fun ContactDirectory(users: List<ChatList>, vm: BaseViewModel, open: (String) -> Unit) {
+private fun ContactDirectory(users: List<ChatList>, vm: BaseViewModel, online: (String?) -> Boolean, open: (String) -> Unit) {
     val directory by vm.directory.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     val matches = remember(users, query) {
@@ -282,7 +279,7 @@ private fun ContactDirectory(users: List<ChatList>, vm: BaseViewModel, open: (St
             .sortedBy { it.name.orEmpty().lowercase() }
     }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
-        SearchField(query, "Search name or number") { query = it }
+        SearchField(query, "Search by name") { query = it }
         when {
             directory.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
             directory.error != null -> {
@@ -305,7 +302,7 @@ private fun ContactDirectory(users: List<ChatList>, vm: BaseViewModel, open: (St
                             onClick = { user.userId?.let(open) }
                         ) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                ProfileAvatar(user, vm)
+                                Avatar(user.name, user.profileImage, 52.dp, online = online(user.userId))
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(user.name.orEmpty().ifBlank { "Contact" },
@@ -328,70 +325,92 @@ private fun ContactDirectory(users: List<ChatList>, vm: BaseViewModel, open: (St
 }
 
 @Composable
-private fun ProfileAvatar(user: ChatList, vm: BaseViewModel) {
-    val photo = user.profileImage
-    key(photo) {
-        val bitmap by produceState<android.graphics.Bitmap?>(null, photo) {
-            if (!photo.isNullOrEmpty()) value = withContext(Dispatchers.Default) { vm.base64ToBitmap(photo) }
-        }
-        val image = bitmap
-        if (image != null) {
-            Image(image.asImageBitmap(), null, Modifier.size(52.dp).clip(CircleShape),
-                contentScale = ContentScale.Crop)
-        } else Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(52.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(user.name.orEmpty().trim().take(1).uppercase().ifBlank { "?" },
-                    color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleLarge)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConversationRow(item: ConversationPreview, vm: BaseViewModel, pinned: Boolean = false, togglePin: (() -> Unit)? = null, onClick: () -> Unit) {
-    val user = item.user
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        ProfileAvatar(user, vm)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(user.name?.takeIf { it.isNotBlank() } ?: "Contact", style = MaterialTheme.typography.titleMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val message = item.lastMessage
-            val preview = when {
-                message == null -> "Start a conversation"
-                !LocalDisplay.current.previews -> "Message preview hidden"
-                else -> message.displayText(vm.currentUid())
-            }
-            Text(preview, style = MaterialTheme.typography.bodyMedium,
-                fontStyle = if (message?.deleted == true) FontStyle.Italic else FontStyle.Normal,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (togglePin != null) IconToggleButton(checked = pinned, onCheckedChange = { togglePin() }) {
-            Icon(Icons.Default.PushPin, if (pinned) "Unpin chat" else "Pin chat",
-                tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(19.dp))
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            item.lastMessage?.timeStamp?.takeIf { it > 0L }?.let {
-                Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it)),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-            }
-            if (item.unreadCount > 0) {
-                Spacer(Modifier.height(6.dp))
-                Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                    Text(if (item.unreadCount > 99) "99+" else item.unreadCount.toString(), color = MaterialTheme.colorScheme.onPrimary)
+internal fun OnlineStrip(people: List<ChatList>, open: (String) -> Unit) {
+    Column(Modifier.padding(top = 10.dp, bottom = 6.dp)) {
+        Text("Online now", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(people, key = { it.userId.orEmpty() }) { user ->
+                Column(Modifier.width(64.dp).clip(RoundedCornerShape(16.dp)).clickable { user.userId?.let(open) },
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Avatar(user.name, user.profileImage, 60.dp, online = true, ring = true)
+                    Text(user.name.orEmpty().ifBlank { "Contact" }, Modifier.padding(top = 4.dp),
+                        style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ConversationRow(
+    item: ConversationPreview, me: String, online: Boolean = false, modifier: Modifier = Modifier,
+    pinned: Boolean = false, togglePin: (() -> Unit)? = null, onClick: () -> Unit
+) {
+    val user = item.user
+    val colors = MaterialTheme.colorScheme
+    val unread = item.unreadCount > 0
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .combinedClickable(onClick = onClick, onLongClickLabel = if (togglePin != null) "Chat options" else null,
+                onLongClick = togglePin?.let { { menu = true } })
+            .padding(vertical = 11.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Avatar(user.name, user.profileImage, 54.dp, online = online)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(user.name?.takeIf { it.isNotBlank() } ?: "Contact", style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                val message = item.lastMessage
+                val preview = when {
+                    message == null -> "Start a conversation"
+                    !LocalDisplay.current.previews -> "Message preview hidden"
+                    message.senderUid == me && !message.deleted -> "You: " + message.message
+                    else -> message.displayText(me)
+                }
+                Text(preview, style = MaterialTheme.typography.bodyMedium,
+                    fontStyle = if (message?.deleted == true) FontStyle.Italic else FontStyle.Normal,
+                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (unread) colors.onSurface else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                item.lastMessage?.timeStamp?.takeIf { it > 0L }?.let {
+                    Text(rowTime(it, System.currentTimeMillis(), ZoneId.systemDefault()),
+                        color = if (unread) colors.primary else colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.heightIn(min = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (pinned) Icon(Icons.Default.PushPin, "Pinned", Modifier.size(15.dp), tint = colors.onSurfaceVariant)
+                    if (unread) Badge(Modifier.padding(start = 6.dp), containerColor = colors.primary) {
+                        Text(if (item.unreadCount > 99) "99+" else item.unreadCount.toString(), color = colors.onPrimary)
+                    }
+                }
+            }
+        }
+        if (togglePin != null) DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem(text = { Text(if (pinned) "Unpin chat" else "Pin chat") },
+                leadingIcon = { Icon(Icons.Default.PushPin, null) }, onClick = { menu = false; togglePin() })
+        }
+    }
+}
+
+// A bare clock time is misleading once the message is from another day.
+internal fun rowTime(at: Long, now: Long, zone: ZoneId): String {
+    val sent = Instant.ofEpochMilli(at).atZone(zone)
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    return when (sent.toLocalDate()) {
+        today -> DateTimeFormatter.ofPattern("HH:mm").format(sent)
+        today.minusDays(1) -> "Yesterday"
+        else -> DateTimeFormatter.ofPattern("d MMM").format(sent)
+    }
+}
 
 @Composable
 private fun StarredPage(
-    me: String, previews: List<ConversationPreview>, vm: BaseViewModel, open: (String) -> Unit
+    me: String, previews: List<ConversationPreview>, open: (String) -> Unit
 ) {
     val context = LocalContext.current
     val saved by remember(me) {
@@ -416,8 +435,7 @@ private fun StarredPage(
             }
         } else LazyColumn {
             items(rows, key = { row -> row.user.userId.orEmpty() + ":" + row.lastMessage?.id.orEmpty() }) { row ->
-                ConversationRow(row, vm) { row.user.userId?.let(open) }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ConversationRow(row, me) { row.user.userId?.let(open) }
             }
         }
     }

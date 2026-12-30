@@ -17,7 +17,13 @@ private val LightScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = Color(0xFFDCE9FF),
     onPrimaryContainer = Color(0xFF143A79),
-    secondary = Color(0xFF536A95),
+    secondary = Color(0xFF0B7F86), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFD6F1F1), onSecondaryContainer = Color(0xFF07484D),
+    tertiary = Color(0xFF16A34A), onTertiary = Color.White,
+    onSurfaceVariant = Color(0xFF4B5870), outline = Color(0xFF8995AA), outlineVariant = Color(0xFFDCE3EF),
+    surfaceTint = ConnectBlue, surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF6F8FD),
+    surfaceContainer = Color(0xFFF0F4FA), surfaceContainerHigh = Color(0xFFEAEFF8),
+    surfaceContainerHighest = Color(0xFFE3EAF5),
     surface = Color.White,
     surfaceVariant = Color(0xFFF0F4FA),
     background = Color(0xFFF8FAFF),
@@ -39,6 +45,14 @@ private val DarkScheme = darkColorScheme(
     tertiary = Color(0xFFADCBF8), onTertiary = Color(0xFF103153),
     outline = Color(0xFF899D9C), outlineVariant = Color(0xFF3A4A4C)
 )
+
+// The Connect gradient joins the blue and teal of the two themes. White text stays readable on both ends.
+val LocalAccent = staticCompositionLocalOf { listOf(ConnectBlue, Color(0xFF0B7F86)) }
+private val DarkAccent = listOf(Color(0xFF1D4ED8), Color(0xFF0F766E))
+// Brighter in dark mode, where the bubble colours would be too dim as text.
+val LocalTitleAccent = staticCompositionLocalOf { listOf(ConnectBlue, Color(0xFF0B7F86)) }
+private val DarkTitleAccent = listOf(Color(0xFF93B8FF), Color(0xFF86DCCE))
+val OnlineGreen = Color(0xFF22C55E)
 
 class DisplayOptions(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("connect_display", Context.MODE_PRIVATE)
@@ -80,7 +94,9 @@ fun WhatsAppTheme(
             }
         }
     }
-    CompositionLocalProvider(LocalDisplay provides options) {
+    CompositionLocalProvider(LocalDisplay provides options,
+        LocalAccent provides if (dark) DarkAccent else LocalAccent.current,
+        LocalTitleAccent provides if (dark) DarkTitleAccent else LocalTitleAccent.current) {
         MaterialTheme(colorScheme = if (dark) DarkScheme else LightScheme,
             typography = Typography, content = content)
     }

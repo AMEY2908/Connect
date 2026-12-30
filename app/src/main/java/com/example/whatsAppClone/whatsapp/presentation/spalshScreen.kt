@@ -21,7 +21,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun SplashScreen(navHostController: NavHostController) {
     LaunchedEffect(Unit) {
-        delay(950)
+        delay(350)
         // FirebaseAuth is the source of truth. A stale preferences flag must not log users out.
         val next = if (Firebase.auth.currentUser != null) Routes.HomeScreen else Routes.WelcomeScreen
         navHostController.navigate(next) {
