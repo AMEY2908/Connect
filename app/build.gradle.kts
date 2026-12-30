@@ -21,8 +21,8 @@ android {
         applicationId = "com.example.whatsAppClone"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.4.1"
+        versionCode = 7
+        versionName = "1.5.0"
         // Optional single-architecture APK for a compatible physical phone.
         // Leave this unset for Play bundles and emulators.
         if (providers.gradleProperty("connectArm64Only").orNull == "true") {
